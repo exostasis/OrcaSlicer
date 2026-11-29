@@ -2835,6 +2835,8 @@ TEST_CASE("Print::validate warns when used filament slots exceed the configured 
         CHECK(has_slot_tool_warning(warnings, "3"));
     }
 
+}
+
 TEST_CASE("H3C keeps filament diameters on their dedicated nozzle paths", "[H3C][MultiFilament]")
 {
     const bool h3c = GENERATE(false, true);

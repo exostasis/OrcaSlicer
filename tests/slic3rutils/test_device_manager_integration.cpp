@@ -672,6 +672,8 @@ TEST_CASE("The printer's status is read from the machine, publishes nothing and 
     // A model the tab names without a bundle.
     p.printer.printer_type = "orcasonar";
     CHECK(GUI::Ops::printer_model_name(p.printer, nullptr) == "OrcaSonar Printer");
+}
+
 TEST_CASE("H3C AMS 3H status preserves all nine tray presence bits", "[H3C][DeviceManager][integration]")
 {
     ScopedAppConfig app_config;
@@ -714,5 +716,4 @@ TEST_CASE("H3C AMS 3H status preserves all nine tray presence bits", "[H3C][Devi
     CHECK(system->GetExtruderIdByAmsId("248") == MAIN_EXTRUDER_ID);
     CHECK(system->GetTrayIndexMap().count(248) == 1);
     CHECK(system->GetTrayIndexMap().count(second_unit ? 45 : 36) == 1);
-
 }
