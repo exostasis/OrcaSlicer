@@ -42,8 +42,7 @@ namespace Slic3r
                 auto ams_item = obj->GetFilaSystem()->GetAmsById(result[i].ams_id);
                 if (ams_item == nullptr)
                 {
-                    if ((result[i].ams_id != std::to_string(VIRTUAL_TRAY_MAIN_ID)) &&
-                        (result[i].ams_id != std::to_string(VIRTUAL_TRAY_DEPUTY_ID)))
+                    if (!is_virtual_tray_id(atoi(result[i].ams_id.c_str())))
                     {
                         result[i].tray_id = -1;
                         return false;
@@ -94,7 +93,7 @@ namespace Slic3r
         result.ams_id = std::to_string(ams_id);
         result.slot_id = std::to_string(slot_id);
 
-        if (ams_id == VIRTUAL_TRAY_MAIN_ID || ams_id == VIRTUAL_TRAY_DEPUTY_ID)
+        if (is_virtual_tray_id(ams_id))
         {
             result.tray_id = atoi(tray.id.c_str());
             result.id = atoi(tray.id.c_str());
@@ -214,6 +213,15 @@ namespace Slic3r
                             continue;
                         }
                     }
+                    FilamentInfo info;
+                    _parse_tray_info(atoi(tray.id.c_str()), 0, DevAms::EXT_SPOOL, tray, info);
+                    tray_filaments.emplace(std::make_pair(info.tray_id, info));
+                }
+                else if (tray.id != std::to_string(VIRTUAL_TRAY_MAIN_ID) && tray.id != std::to_string(VIRTUAL_TRAY_DEPUTY_ID)
+                         && is_virtual_tray_id(atoi(tray.id.c_str())) && tray.is_tray_info_ready())
+                {
+                    // The H3C's other holders each feed their own rack nozzle, so an AMS on the toolhead
+                    // does not hide them.
                     FilamentInfo info;
                     _parse_tray_info(atoi(tray.id.c_str()), 0, DevAms::EXT_SPOOL, tray, info);
                     tray_filaments.emplace(std::make_pair(info.tray_id, info));

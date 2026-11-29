@@ -326,7 +326,29 @@ void AmsMapingPopup::update_mapping_items(MachineObject* obj, const std::vector<
         }
     }
 
-    for (int i = obj->vt_slot.size() - 1; i >= 0; i--) {
+    if (obj->vt_slot.size() > 2) {
+        // The H3C has a holder per rack nozzle: list them together, numbered by the rack slot they feed.
+        std::vector<TrayData> tray_datas;
+        for (int i = obj->vt_slot.size() - 1; i >= 0; i--) {
+            auto td_opt = sGetTrayData(&obj->vt_slot[i], obj->vt_slot[i].id, DevAmsType::EXT_SPOOL);
+            if (td_opt.has_value() && is_virtual_tray_id(td_opt->id)) {
+                td_opt->slot_label = wxString::Format("%d", VIRTUAL_TRAY_MAIN_ID - td_opt->id + 1);
+                tray_datas.push_back(td_opt.value());
+            }
+        }
+        auto sizer_mapping_list         = new wxBoxSizer(wxHORIZONTAL);
+        auto ams_mapping_item_container = new MappingContainer(m_right_marea_panel, _L("Ext"), tray_datas.size());
+        ams_mapping_item_container->SetName(m_right_marea_panel->GetName());
+        ams_mapping_item_container->SetSizer(sizer_mapping_list);
+        ams_mapping_item_container->Layout();
+        add_ams_mapping(tray_datas, false, ams_mapping_item_container, sizer_mapping_list);
+        m_amsmapping_container_sizer_list.push_back(sizer_mapping_list);
+        m_amsmapping_container_list.push_back(ams_mapping_item_container);
+        right_four_slot_containers.push_back(ams_mapping_item_container);
+    }
+
+    const int legacy_ext_count = obj->vt_slot.size() > 2 ? 0 : int(obj->vt_slot.size()); // Ext-R / Ext-L
+    for (int i = legacy_ext_count - 1; i >= 0; i--) {
         DevAmsTray* tray_data = &obj->vt_slot[i];
         const auto& td_opt = sGetTrayData(tray_data, tray_data->id, DevAmsType::EXT_SPOOL);
         if (!td_opt.has_value()) {
@@ -593,11 +615,11 @@ void AmsMapingPopup::add_ams_mapping(std::vector<TrayData> tray_data,
         m_mapping_item->m_slot_id = tray_data[i].slot_id;
         // Orca: transition_tridid here has no total-extruder-count overload; label the virtual (ext)
         // slots Ext-R / Ext-L inline in the two-nozzle left+right views (matches that overload's result).
-        if ((m_show_type == ShowType::LEFT_AND_RIGHT || m_show_type == ShowType::LEFT_AND_RIGHT_DYNAMIC)
+        if (!tray_data[i].slot_label.empty()) {
+            m_mapping_item->set_tray_index(tray_data[i].slot_label);
+        } else if ((m_show_type == ShowType::LEFT_AND_RIGHT || m_show_type == ShowType::LEFT_AND_RIGHT_DYNAMIC)
             && (tray_data[i].id == VIRTUAL_TRAY_MAIN_ID || tray_data[i].id == VIRTUAL_TRAY_DEPUTY_ID)) {
             m_mapping_item->set_tray_index(tray_data[i].id == VIRTUAL_TRAY_MAIN_ID ? _L("Ext-R") : _L("Ext-L"));
-        } else if (!tray_data[i].slot_label.empty()) {
-            m_mapping_item->set_tray_index(tray_data[i].slot_label);
         } else {
             m_mapping_item->set_tray_index(wxGetApp().transition_tridid(tray_data[i].id));
         }

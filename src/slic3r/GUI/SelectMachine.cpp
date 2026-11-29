@@ -1171,7 +1171,7 @@ void SelectMachineDialog::sync_ams_mapping_result(std::vector<FilamentInfo> &res
                 wxString ams_id;
                 wxColour ams_col;
 
-                if (f->tray_id == VIRTUAL_TRAY_MAIN_ID || f->tray_id == VIRTUAL_TRAY_DEPUTY_ID)
+                if (is_virtual_tray_id(f->tray_id))
                 {
                     ams_id = _L("Ext");
                 }else if (f->tray_id >= 0) {

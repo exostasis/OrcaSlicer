@@ -254,3 +254,33 @@ TEST_CASE("Switch-bound AMS with an invalid track is excluded from mapping", "[D
     DevFilaSystemParser::ParseV1_0(print_push, &obj_no_switch, obj_no_switch.GetFilaSystem().get(), false);
     REQUIRE(obj_no_switch.GetFilaSystem()->GetAmsList().count("0") == 0);
 }
+
+TEST_CASE("A filament maps to the H3C external spool holder that matches it", "[DevMapping][H3C]")
+{
+    MachineObject obj(nullptr, nullptr, "test", "test_dev", "127.0.0.1");
+    // The H3C reports a holder per rack nozzle, 247-255; only 248 holds a spool.
+    obj.vt_slot.clear();
+    for (int id = VIRTUAL_TRAY_MIN_ID; id <= VIRTUAL_TRAY_MAIN_ID; ++id)
+        obj.vt_slot.emplace_back(std::to_string(id));
+    DevAmsTray& holder = obj.vt_slot[248 - VIRTUAL_TRAY_MIN_ID];
+    holder.m_fila_type = "TPU";
+    holder.color       = "00A3E1FF";
+
+    FilamentInfo fila;
+    fila.id    = 0;
+    fila.type  = "TPU";
+    fila.color = "#00A3E1";
+
+    // As the sync dialog maps a single-nozzle printer: the right AMS and external spool, with an
+    // external spool hidden when the nozzle has an AMS.
+    std::vector<bool> map_opt(4, false);
+    map_opt[MappingOption::USE_RIGHT_AMS] = true;
+    map_opt[MappingOption::USE_RIGHT_EXT] = true;
+    std::vector<FilamentInfo> result;
+    DevMappingUtil::ams_filament_mapping(&obj, {fila}, result, map_opt, {}, true);
+
+    REQUIRE(result.size() == 1);
+    CHECK(result[0].tray_id == 248);
+    CHECK(result[0].ams_id == "248");
+    CHECK(DevMappingUtil::is_valid_mapping_result(&obj, result, true));
+}

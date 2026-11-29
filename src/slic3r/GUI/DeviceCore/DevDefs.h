@@ -90,6 +90,11 @@ enum DevFilamentStep
 // Slots and Tray
 #define VIRTUAL_TRAY_MAIN_ID    255
 #define VIRTUAL_TRAY_DEPUTY_ID  254
+// The H3C reports an external spool holder for each of its nine rack nozzles, ids 247-255;
+// holder id feeds the rack nozzle at position 255 - id.
+#define VIRTUAL_TRAY_MIN_ID     247
+
+inline bool is_virtual_tray_id(int id) { return id >= VIRTUAL_TRAY_MIN_ID && id <= VIRTUAL_TRAY_MAIN_ID; }
 
 #define VIRTUAL_AMS_MAIN_ID_STR   "255"
 #define VIRTUAL_AMS_DEPUTY_ID_STR "254"
