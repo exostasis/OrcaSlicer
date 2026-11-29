@@ -2148,3 +2148,21 @@ TEST_CASE("effective_physical_extruder_map - degenerate nozzle count still yield
     // Never hand back an empty map: several consumers index it as a raw vector.
     REQUIRE(effective_physical_extruder_map(nullptr, 0).values == std::vector<int>{0});
 }
+
+TEST_CASE("A project's exact nozzle counts replace the downgraded ones", "[Config]") {
+    // Bambu Studio 2.9.2+ counts a TPU285 nozzle as Standard in extruder_nozzle_stats, for older
+    // readers, and writes the exact counts to extruder_nozzle_stats_new. The file order must not matter.
+    ScopedTemporaryFile tmp(".json");
+    {
+        boost::nowide::ofstream ofs(tmp.string());
+        ofs << R"({"extruder_nozzle_stats_new": ["Standard#3|High Flow#5|TPU285#1"],
+                   "extruder_nozzle_stats": ["Standard#4|High Flow#5"]})";
+    }
+    DynamicPrintConfig config = DynamicPrintConfig::full_print_config();
+    ConfigSubstitutionContext substitutions(ForwardCompatibilitySubstitutionRule::Enable);
+    std::map<std::string, std::string> key_values;
+    std::string reason;
+    REQUIRE(config.load_from_json(tmp.string(), substitutions, true, key_values, reason) == 0);
+    CHECK(config.option<ConfigOptionStrings>("extruder_nozzle_stats")->values ==
+          std::vector<std::string>{"Standard#3|High Flow#5|TPU285#1"});
+}

@@ -1156,7 +1156,7 @@ SCENARIO("a project saved under the pre-rename recipe name still loads", "[3mf][
 
 // .3mf multi-nozzle round-trip.
 // Locks the load/save handling for the H2C multi-nozzle plate metadata:
-//   * filament_volume_maps  -> plate config "filament_volume_map" (with the >1 -> 0 clamp)
+//   * filament_volume_maps  -> plate config "filament_volume_map" (Hybrid and unknown ids -> 0)
 //   * nozzle_volume_type    -> PlateData::nozzle_volume_types (previously write-only)
 // and pins the deliberately-lossy keys (enable_filament_dynamic_map) so a future change has to
 // consciously unpin them. Uses a store_bbs_3mf -> load_bbs_3mf cycle (no external fixture needed).
@@ -1184,9 +1184,9 @@ SCENARIO("H2C multi-nozzle .3mf round-trip", "[3mf][MultiNozzle]") {
         plate->filament_maps    = { 1, 2, 1 }; // slice_info uses this; keep it == model_settings' value
         plate->config.set_key_value("filament_map_mode", new ConfigOptionEnum<FilamentMapMode>(fmmManual));
         plate->config.set_key_value("filament_map", new ConfigOptionInts({ 1, 2, 1 }));
-        // Deliberately include out-of-range volume-type ids (2 == Hybrid, 3 == TPU High Flow):
-        // the loader must clamp them back to Standard (0).
-        plate->config.set_key_value("filament_volume_map", new ConfigOptionInts({ 0, 2, 1, 3 }));
+        // Hybrid (2) is never persisted and 99 is unknown: the loader falls back to Standard (0) for
+        // them, and keeps the assignable types TPU High Flow (3) and TPU285 (4).
+        plate->config.set_key_value("filament_volume_map", new ConfigOptionInts({ 0, 2, 1, 3, 4, 99 }));
         // Known-lossy: a true value must NOT survive the round-trip (slice_info hardcodes false,
         // model_settings never writes it).
         plate->config.set_key_value("enable_filament_dynamic_map", new ConfigOptionBool(true));
@@ -1225,10 +1225,10 @@ SCENARIO("H2C multi-nozzle .3mf round-trip", "[3mf][MultiNozzle]") {
                 REQUIRE(fmap != nullptr);
                 REQUIRE(fmap->values == std::vector<int>({ 1, 2, 1 }));
 
-                // filament_volume_map (model_settings) with the >1 -> 0 clamp
+                // filament_volume_map (model_settings), Hybrid and unknown ids back to Standard
                 auto* fvmap = rt->config.option<ConfigOptionInts>("filament_volume_map");
                 REQUIRE(fvmap != nullptr);
-                REQUIRE(fvmap->values == std::vector<int>({ 0, 0, 1, 0 }));
+                REQUIRE(fvmap->values == std::vector<int>({ 0, 0, 1, 3, 4, 0 }));
 
                 // nozzle_volume_type read-back into PlateData::nozzle_volume_types
                 REQUIRE(rt->nozzle_volume_types == "1");

@@ -10026,6 +10026,11 @@ void PrintConfigDef::handle_legacy(t_config_option_key &opt_key, std::string &va
         opt_key = "prime_volume";
     } else if (opt_key == "wipe_tower_brim_width") {
         opt_key = "prime_tower_brim_width";
+    } else if (opt_key == "extruder_nozzle_stats_new") {
+        // Bambu Studio 2.9.2+ writes the exact nozzle counts here and downgrades extruder_nozzle_stats
+        // for older readers (a TPU285 nozzle counts as Standard there). Keys load in sorted order,
+        // so this one replaces the downgraded value.
+        opt_key = "extruder_nozzle_stats";
     } else if (opt_key == "tool_change_gcode") {
         opt_key = "change_filament_gcode";
     } else if (opt_key == "bridge_fan_speed") {

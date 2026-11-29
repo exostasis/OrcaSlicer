@@ -4722,11 +4722,12 @@ void PlateData::parse_filament_info(GCodeProcessorResult *result)
                 if (m_curr_plater){
                     auto filament_volume_map = get_vector_from_string(value);
                     for (size_t idx = 0; idx < filament_volume_map.size(); ++idx) {
-                        // The map feeds per-filament slot resolution and grouping. Clamp any
-                        // higher volume-type back to Standard(0) on load: Hybrid(2) is only an
-                        // in-memory grouping seed that is never persisted, and TPU High Flow(3)
-                        // is clamped with the same information loss on every load.
-                        if (filament_volume_map[idx] > 1) {
+                        // The map feeds per-filament slot resolution and grouping. Keep every
+                        // volume type a filament can be assigned, such as TPU285 on the H3C, and
+                        // fall back to Standard(0) for Hybrid(2), only an in-memory grouping seed
+                        // that is never persisted, and for out-of-range values.
+                        if (filament_volume_map[idx] < nvtStandard || filament_volume_map[idx] == nvtHybrid ||
+                            filament_volume_map[idx] > nvtMaxNozzleVolumeType) {
                             filament_volume_map[idx] = 0;
                         }
                     }

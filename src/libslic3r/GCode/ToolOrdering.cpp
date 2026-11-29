@@ -1879,8 +1879,12 @@ MultiNozzleUtils::LayeredNozzleGroupResult ToolOrdering::get_recommended_filamen
             const auto blocked = unprintable_volumes.find(int(filament));
             if (filament >= print_config.filament_volume_map.values.size() ||
                 (blocked != unprintable_volumes.end() &&
-                 blocked->second.count(NozzleVolumeType(print_config.filament_volume_map.values[filament])) != 0))
-                return LayeredNozzleGroupResult();
+                 blocked->second.count(NozzleVolumeType(print_config.filament_volume_map.values[filament])) != 0)) {
+                BOOST_LOG_TRIVIAL(error) << "Nozzle Manual: filament " << filament + 1
+                                         << " has no printable nozzle type in filament_volume_map, falling back to auto grouping";
+                return get_recommended_filament_maps(layer_filaments, print, FilamentMapMode::fmmAutoForFlush, physical_unprintables,
+                                                     geometric_unprintables, unprintable_volumes, nozzle_status);
+            }
         }
         auto manual_filament_map = print_config.filament_map.values;
         std::transform(manual_filament_map.begin(), manual_filament_map.end(), manual_filament_map.begin(), [](int v) { return v - 1; });
@@ -1894,9 +1898,15 @@ MultiNozzleUtils::LayeredNozzleGroupResult ToolOrdering::get_recommended_filamen
         if (print_config.filament_volume_map.values.size() == filament_nums &&
             print_config.filament_nozzle_map.values.size() == filament_nums)
             nozzle_result = LayeredNozzleGroupResult::create(used_filaments, manual_filament_map, print_config.filament_volume_map.values, print_config.filament_nozzle_map.values, get_extruder_nozzle_stats(print_config.extruder_nozzle_stats.values), diameter);
-        if (!nozzle_result)
-            BOOST_LOG_TRIVIAL(error) << "Failed to build nozzle group result from filament nozzle map!";
-        return nozzle_result ? *nozzle_result : LayeredNozzleGroupResult();
+        if (nozzle_result)
+            return *nozzle_result;
+        // Orca: the pinned layout can't be met by the current rack (e.g. a project or printer sync
+        // asks for a nozzle type the rack config doesn't list). An empty result leaves the per-nozzle
+        // placeholders (nozzle_diameter_at_nozzle_id[]) empty and fails custom g-code, so group
+        // automatically instead.
+        BOOST_LOG_TRIVIAL(error) << "Failed to build nozzle group result from filament nozzle map, falling back to auto grouping";
+        return get_recommended_filament_maps(layer_filaments, print, FilamentMapMode::fmmAutoForFlush, physical_unprintables,
+                                             geometric_unprintables, unprintable_volumes, nozzle_status);
     }
 
     int              master_extruder_id = print_config.master_extruder_id.value - 1;
