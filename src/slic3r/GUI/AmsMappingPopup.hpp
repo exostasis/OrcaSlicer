@@ -81,6 +81,15 @@ enum ShowType {
     LEFT_AND_RIGHT_DYNAMIC  //show all left and right at one panel when use_dynamic_switch
 };
 
+// The label of a slot of an AMS 3H (AMS id 32, or 33 for a second unit), numbered as the rack nozzle
+// it feeds; empty for any other unit.
+inline wxString ams_3h_slot_label(int ams_id, int slot_id)
+{
+    if (ams_id == 32) return wxString::Format("%d", slot_id + 1);
+    if (ams_id == 33) return wxString::Format("2-%d", slot_id + 1);
+    return wxEmptyString;
+}
+
 struct TrayData
 {
     TrayType        type;

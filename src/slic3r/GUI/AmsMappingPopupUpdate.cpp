@@ -232,8 +232,7 @@ static std::optional<TrayData> sGetTrayData(DevAmsTray* tray,
     } else if (ams && (ams_type == DevAmsType::ZMULTI_A || ams_type == DevAmsType::ZMULTI_B)) {
         // The AMS 3H uses its tray-presence bit as the tray id (28 + slot), as the sidebar does.
         td.id = ams->GetTrayBitIndex(tray_id);
-        td.slot_label = ams_type == DevAmsType::ZMULTI_A ? wxString::Format("%d", tray_id + 1)
-                                                         : wxString::Format("2-%d", tray_id + 1);
+        td.slot_label = ams_3h_slot_label(ams_id, tray_id);
     }
 
     if (ams_type != EXT_SPOOL && !tray->is_exists) {
@@ -345,6 +344,10 @@ void AmsMapingPopup::update_mapping_items(MachineObject* obj, const std::vector<
         m_amsmapping_container_sizer_list.push_back(sizer_mapping_list);
         m_amsmapping_container_list.push_back(ams_mapping_item_container);
         right_four_slot_containers.push_back(ams_mapping_item_container);
+        // The holders replace the single external slot.
+        m_left_extra_slot->Hide();
+        m_right_extra_slot->Hide();
+        m_right_split_ext_sizer->Show(false);
     }
 
     const int legacy_ext_count = obj->vt_slot.size() > 2 ? 0 : int(obj->vt_slot.size()); // Ext-R / Ext-L

@@ -1262,6 +1262,9 @@ void SyncAmsInfoDialog::sync_ams_mapping_result(std::vector<FilamentInfo> &resul
                 if (is_virtual_tray_id(f->tray_id)) {
                     ams_id = _L("Ext");
                 }
+                else if (const wxString label = ams_3h_slot_label(atoi(f->ams_id.c_str()), atoi(f->slot_id.c_str())); !label.empty()) {
+                    ams_id = label;
+                }
 
                 else if (f->tray_id >= 0) {
                     ams_id = wxGetApp().transition_tridid(f->tray_id);

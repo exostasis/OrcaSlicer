@@ -2049,8 +2049,10 @@ MappingContainer::MappingContainer(wxWindow *parent, const wxString &ams_type, i
     else
     {
         ams_mapping_item_container = create_scaled_bitmap("ams_mapping_container_4", this, 82);
-        SetMinSize(wxSize(FromDIP(230), FromDIP(82)));
-        SetMaxSize(wxSize(FromDIP(230), FromDIP(82)));
+        // Wider for more than four slots, such as the nine of an AMS 3H, as Bambu Studio sizes it.
+        const int width = slots_num > 4 ? slots_num * 54 + 20 : 230;
+        SetMinSize(wxSize(FromDIP(width), FromDIP(82)));
+        SetMaxSize(wxSize(FromDIP(width), FromDIP(82)));
     }
 }
 
@@ -2099,7 +2101,17 @@ void MappingContainer::render(wxDC& dc)
 
 void MappingContainer::doRender(wxDC& dc)
 {
-    dc.DrawBitmap(ams_mapping_item_container, 0, 0);
+    if (m_slots_num > 4) {
+        // ams_mapping_container_4 drawn at this width: a grey frame with a label band along the bottom.
+        const wxSize size = GetSize();
+        dc.SetPen(*wxTRANSPARENT_PEN);
+        dc.SetBrush(wxBrush(wxColour("#AAAAAA")));
+        dc.DrawRoundedRectangle(0, 0, size.x, size.y, FromDIP(3));
+        dc.SetBrush(wxBrush(GetBackgroundColour()));
+        dc.DrawRoundedRectangle(FromDIP(1), FromDIP(1), size.x - 2 * FromDIP(1), FromDIP(64), FromDIP(2));
+    } else {
+        dc.DrawBitmap(ams_mapping_item_container, 0, 0);
+    }
 
     dc.SetFont(::Label::Head_11);
     auto size   = GetSize();
