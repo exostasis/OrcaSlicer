@@ -15,6 +15,7 @@
 #include "slic3r/GUI/DeviceCore/DevDefs.h"
 #include <unordered_map>
 #include <wx/panel.h>
+#include <wx/sizer.h>
 
 #include <memory>
 
@@ -54,6 +55,7 @@ private:
     void UpdatSelectedNozzle(std::shared_ptr<DevNozzleRack> rack, int selected_nozzle_pos_id = -1); // for slicing without dynamic switch
 
     void UpdateNozzleInfos(std::shared_ptr<DevNozzleRack> rack);
+    void ApplyLayout(bool is_h3c);
 
     void OnNozzleItemSelected(wxCommandEvent& evt);
 
@@ -70,7 +72,10 @@ private:
     // GUI
     wgtDeviceNozzleRackNozzleItem * m_toolhead_nozzle_l{nullptr};
     wgtDeviceNozzleRackNozzleItem * m_toolhead_nozzle_r{nullptr};
-    std::unordered_map<int, wgtDeviceNozzleRackNozzleItem *> m_nozzle_items; // from 16 to 21
+    std::unordered_map<int, wgtDeviceNozzleRackNozzleItem *> m_nozzle_items; // from 16 to 21 (H2C), to 24 (H3C)
+    wxGridSizer*                    m_nozzle_sizer{nullptr};
+    wxWindow*                       m_toolhead_title{nullptr};
+    std::optional<bool>             m_layout_is_h3c;
 };
 
 };// end of namespace Slic3r::GUI

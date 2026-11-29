@@ -5422,9 +5422,20 @@ void PresetBundle::reset_default_nozzle_volume_type()
     types = current_printer.config.option<ConfigOptionEnumsGeneric>("default_nozzle_volume_type")->values;
     const auto *defaults = current_printer.config.option<ConfigOptionStrings>("default_extruder_nozzle_stats");
     if (defaults && !defaults->values.empty()) {
-        // Seed the same rack for GUI and headless preset loading.
-        current_printer.config.option<ConfigOptionStrings>("extruder_nozzle_stats", true)->values = defaults->values;
-        const auto stats = get_extruder_nozzle_stats(defaults->values);
+        // Seed the same rack for GUI and headless preset loading, but only while the rack is still the
+        // base preset's (unset). A project, sync or the user may have set the real rack, e.g. Bambu Studio
+        // 2.9.2 projects carry "Standard#3|High Flow#5|TPU285#1"; overwriting it with the default
+        // leaves Nozzle Manual pins pointing at nozzle types the rack no longer lists.
+        auto       *stats_opt = current_printer.config.option<ConfigOptionStrings>("extruder_nozzle_stats", true);
+        const auto *base      = this->printers.get_preset_base(current_printer);
+        const auto *base_opt  = base ? base->config.option<ConfigOptionStrings>("extruder_nozzle_stats") : nullptr;
+        const bool  rack_set  = !stats_opt->values.empty() && stats_opt->values != defaults->values &&
+                                !(base_opt && stats_opt->values == base_opt->values);
+        BOOST_LOG_TRIVIAL(info) << __FUNCTION__ << ": extruder_nozzle_stats " << stats_opt->serialize()
+                                << (rack_set ? " kept" : " reset to default " + defaults->serialize());
+        if (!rack_set)
+            stats_opt->values = defaults->values;
+        const auto stats = get_extruder_nozzle_stats(stats_opt->values);
         for (size_t eid = 0; eid < types.size() && eid < stats.size(); ++eid)
             if (stats[eid].size() > 1)
                 types[eid] = nvtHybrid;

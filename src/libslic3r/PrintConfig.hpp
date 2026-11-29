@@ -1907,6 +1907,12 @@ PRINT_CONFIG_CLASS_DEFINE(
     ((ConfigOptionEnumsGeneric,        nozzle_volume_type))
     ((ConfigOptionStrings,             extruder_ams_count))
     ((ConfigOptionStrings,             extruder_nozzle_stats))
+    // Per physical nozzle (rack slot order), as BambuStudio: count per extruder and each slot's volume type.
+    ((ConfigOptionInts,                extruder_nozzle_count))
+    ((ConfigOptionEnumsGeneric,        extruder_nozzle_volume_type))
+    ((ConfigOptionFloats,              extruder_nozzle_diameter))
+    ((ConfigOptionInts,                extruder_nozzle_slot))
+    ((ConfigOptionInts,                ams_nozzle_idx))
     ((ConfigOptionInts,                printer_extruder_id))
     ((ConfigOptionInt,                 master_extruder_id))
     ((ConfigOptionStrings,             printer_extruder_variant))

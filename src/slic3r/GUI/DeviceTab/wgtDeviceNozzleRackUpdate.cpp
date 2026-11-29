@@ -141,6 +141,13 @@ void wgtDeviceNozzleRackUprade::UpdateRackInfo(const std::shared_ptr<DevNozzleRa
     m_nozzle_rack = rack;
     if (!rack) { return;}
 
+    // The "R" row is the H2C's toolhead nozzle. The H3C's toolhead holds no nozzle of its own (each
+    // PrintTool lives in the rack), so, as BambuStudio, show that row only for the H2C.
+    const DevNozzleSystem *nozzle_system = rack->GetNozzleSystem();
+    const bool show_extruder_row = !(nozzle_system && nozzle_system->GetOwner() && nozzle_system->GetOwner()->printer_type == "N10");
+    if (m_extruder_nozzle_item->IsShown() != show_extruder_row)
+        m_extruder_nozzle_item->Show(show_extruder_row);
+
     // update the nozzles
     m_extruder_nozzle_item->UpdateExtruderNozzleInfo(rack);
     for (auto iter : m_nozzle_items)

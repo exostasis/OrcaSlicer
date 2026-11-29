@@ -198,6 +198,9 @@ namespace Slic3r
         {
             for (auto tray : obj->vt_slot)
             {
+                // H3C: an external input whose PrintTool is fed from the AMS keeps its last spool; skip it.
+                if (!obj->is_external_input_in_use(atoi(tray.id.c_str())))
+                    continue;
                 bool right_ext_valid = (tray.id == std::to_string(VIRTUAL_TRAY_MAIN_ID) && map_opt[MappingOption::USE_RIGHT_EXT]);
                 bool left_ext_valid = (tray.id == std::to_string(VIRTUAL_TRAY_DEPUTY_ID) && map_opt[MappingOption::USE_LEFT_EXT]);
                 if (right_ext_valid || left_ext_valid)

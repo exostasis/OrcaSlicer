@@ -533,6 +533,7 @@ public:
     bool has_timelapse_warning(wxString& msg);
     bool has_timelapse_warning() { wxString msg; return has_timelapse_warning(msg);};
     bool can_support_pa_auto_cali();
+    void check_tpu_aero_flow_cali(MachineObject* obj);
     bool is_same_printer_model();
     bool is_blocking_printing(MachineObject* obj_);
     bool is_nozzle_hrc_matched(const DevExtder* extruder, std::string& filament_type) const;

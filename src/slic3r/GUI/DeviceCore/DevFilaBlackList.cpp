@@ -216,7 +216,8 @@ void check_filaments(const DevFilaBlacklist::CheckFilamentInfo& check_info, DevF
             // check loc
             if (!slot.empty())
             {
-                bool is_virtual_slot = devPrinterUtil::IsVirtualSlot(check_info.ams_id);
+                // The H3C has an external input per PrintTool (247-254 as well as 255); they are external too.
+                bool is_virtual_slot = devPrinterUtil::IsVirtualSlot(check_info.ams_id) || is_virtual_tray_id(check_info.ams_id);
                 bool check_virtual_slot = (slot == "ext");
                 bool check_ams_slot = (slot == "ams");
                 if (is_virtual_slot && !check_virtual_slot)

@@ -22,12 +22,15 @@
 #include <memory>
 #include <optional>
 #include "slic3r/GUI/DeviceCore/DevDefs.h"
+#include "slic3r/GUI/DeviceManager.hpp"
 
 static wxColour s_gray_clr("#B0B0B0");
 static wxColour s_hgreen_clr("#009688"); // Orca: accent green
 static wxColour s_red_clr("#D01B1B");
 
 static std::vector<int> a_nozzle_seq = {16, 18, 20, 17, 19, 21};
+// H3C: nine PrintTools in the rack, shown in rack order.
+static std::vector<int> h3c_nozzle_seq = {16, 17, 18, 19, 20, 21, 22, 23, 24};
 
 wxDEFINE_EVENT(EVT_NOZZLE_SELECT_CHANGED, wxCommandEvent);
 wxDEFINE_EVENT(EVT_NOZZLE_SELECT_CLICKED, wxCommandEvent);
@@ -81,13 +84,13 @@ void wgtDeviceNozzleRackSelect::CreateGui()
     m_title_tips_dynamic->Refresh();
 
     // nozzles
-    wxGridSizer *nozzle_sizer = new wxGridSizer(2, 3, FromDIP(10), FromDIP(10));
-    for (auto idx : a_nozzle_seq) {
+    wxGridSizer *nozzle_sizer = new wxGridSizer(0, 3, FromDIP(10), FromDIP(10));
+    m_nozzle_sizer = nozzle_sizer;
+    for (auto idx : h3c_nozzle_seq) {
         wgtDeviceNozzleRackNozzleItem *nozzle_item = new wgtDeviceNozzleRackNozzleItem(this, idx - 16);
         nozzle_item->EnableSelect();
         nozzle_item->Bind(EVT_NOZZLE_RACK_NOZZLE_ITEM_SELECTED, &wgtDeviceNozzleRackSelect::OnNozzleItemSelected, this);
         m_nozzle_items[idx]                        = nozzle_item;
-        nozzle_sizer->Add(nozzle_item, 0);
     }
 
     // toolhead area
@@ -108,9 +111,12 @@ void wgtDeviceNozzleRackSelect::CreateGui()
     main_sizer->Add(m_title_tips_dynamic, 0, wxALIGN_CENTRE_VERTICAL | wxBOTTOM, FromDIP(10));
     main_sizer->Add(s_create_title(this, _L("Hotend Rack")), 0, wxEXPAND);
     main_sizer->Add(nozzle_sizer, 0, wxTOP | wxBOTTOM | wxALIGN_LEFT, FromDIP(10));
-    main_sizer->Add(s_create_title(this, _L("ToolHead")), 0, wxEXPAND);
+    m_toolhead_title = s_create_title(this, _L("ToolHead"));
+    main_sizer->Add(m_toolhead_title, 0, wxEXPAND);
     main_sizer->AddSpacer(FromDIP(10));
     main_sizer->Add(toolhead_sizer, 0, wxALIGN_LEFT);
+
+    ApplyLayout(false);
 
     SetBackgroundColour(*wxWHITE);
     SetSizer(main_sizer);
@@ -134,10 +140,36 @@ static void s_update_nozzle_info(wgtDeviceNozzleRackNozzleItem* item,
     }
 }
 
+// H2C: six rack hotends (two rows) plus the L/R toolhead nozzles. H3C: nine rack PrintTools and no
+// toolhead nozzle of its own, so no ToolHead section.
+void wgtDeviceNozzleRackSelect::ApplyLayout(bool is_h3c)
+{
+    if (m_layout_is_h3c == is_h3c)
+        return;
+    m_layout_is_h3c = is_h3c;
+
+    m_nozzle_sizer->Clear(false);
+    for (int idx : is_h3c ? h3c_nozzle_seq : a_nozzle_seq)
+        m_nozzle_sizer->Add(m_nozzle_items[idx], 0);
+    for (auto &item : m_nozzle_items)
+        item.second->Show(is_h3c || item.first <= 21);
+
+    m_toolhead_title->Show(!is_h3c);
+    m_toolhead_nozzle_l->Show(!is_h3c);
+    m_toolhead_nozzle_r->Show(!is_h3c);
+
+    Layout();
+    Fit();
+    if (GetParent())
+        GetParent()->Layout();
+}
+
 void wgtDeviceNozzleRackSelect::UpdateNozzleInfos(std::shared_ptr<DevNozzleRack> rack)
 {
     m_nozzle_rack = rack;
     if (rack) {
+        const DevNozzleSystem *nozzle_system = rack->GetNozzleSystem();
+        ApplyLayout(nozzle_system && nozzle_system->GetOwner() && nozzle_system->GetOwner()->printer_type == "N10");
         s_update_nozzle_info(m_toolhead_nozzle_l, rack, rack->GetNozzleSystem()->GetNozzleByPosId(DEPUTY_EXTRUDER_ID));
         s_update_nozzle_info(m_toolhead_nozzle_r, rack, rack->GetNozzleSystem()->GetNozzleByPosId(MAIN_EXTRUDER_ID));
         for (const auto& item : m_nozzle_items) {

@@ -28,6 +28,18 @@
 #include "slic3r/GUI/DeviceCore/DevDefs.h"
 #include "libslic3r/PresetBundle.hpp"
 #include "libslic3r/ProjectTask.hpp"
+
+// Nozzle volume names as the printer's get_auto_nozzle_mapping expects them (same strings as
+// DevNozzle::ToNozzleFlowString for the device's own nozzles).
+static std::string s_get_volume_str(Slic3r::NozzleVolumeType type)
+{
+    switch (type) {
+    case Slic3r::NozzleVolumeType::nvtHighFlow: return "High Flow";
+    case Slic3r::NozzleVolumeType::nvtTPUHighFlow: return "TPU High Flow";
+    case Slic3r::NozzleVolumeType::nvtTPU285: return "TPU285";
+    default: return "Standard";
+    }
+}
 using namespace nlohmann;
 
 namespace Slic3r {
@@ -134,7 +146,7 @@ int DevNozzleMappingCtrl::CtrlGetAutoNozzleMappingV0(Slic3r::GUI::Plater* plater
             fila_item_jj["direction"] = (nozzle_info.extruder_id == LOGIC_L_EXTRUDER_ID ? 1 : 2);
             fila_item_jj["group"] = nozzle_info.group_id;
             fila_item_jj["nozzle_d"] = s_get_diameter_str(nozzle_info.diameter);
-            fila_item_jj["nozzle_v"] = (nozzle_info.volume_type == NozzleVolumeType::nvtHighFlow) ? "High Flow" : "Standard";
+            fila_item_jj["nozzle_v"] = s_get_volume_str(nozzle_info.volume_type);
             fila_item_jj["cate"] = fila.filament_id;
             fila_item_jj["color"] = fila.color;
             filament_info_jj.push_back(fila_item_jj);
@@ -232,6 +244,8 @@ int DevNozzleMappingCtrl::CtrlGetAutoNozzleMappingV1(Slic3r::GUI::Plater* plater
             nozzle_info["vol"] = "Standard";
         } else if(used_logic_nozzle.volume_type == NozzleVolumeType::nvtTPUHighFlow){
             nozzle_info["vol"] = "TPU Flow";
+        } else if(used_logic_nozzle.volume_type == NozzleVolumeType::nvtTPU285){
+            nozzle_info["vol"] = "TPU285";
         } else {
             assert(0);
             continue;

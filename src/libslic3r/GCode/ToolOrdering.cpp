@@ -1602,6 +1602,47 @@ static std::vector<FlushMatrix> prepare_flush_matrices(const PrintConfig& print_
 // Per-extruder physical nozzle groups.
 // Orca: bounds-guards the nozzle_volume_type / extruder_max_nozzle_count arrays, which may be
 // shorter than the extruder count on some profiles.
+// H3C (one extruder, each hotend handled as an extruder): BambuStudio numbers the logical nozzles by
+// physical rack slot (nozzle id == slot), and the printer reads the job's nozzle ids that way, so a
+// TPU285 hotend in slot 7 must be nozzle 7, not "the 9th nozzle after the High Flow ones". Build that
+// list from the per-slot volume types the device sync writes (extruder_nozzle_count /
+// extruder_nozzle_volume_type). Returns empty (caller keeps the type-grouped list) when that data is
+// absent or disagrees with extruder_nozzle_stats, e.g. stale after the rack changed.
+static std::vector<MultiNozzleUtils::NozzleInfo> build_slot_ordered_nozzle_list(const PrintConfig&                                   print_config,
+                                                                                const std::vector<MultiNozzleUtils::NozzleGroupInfo>& nozzle_groups,
+                                                                                size_t                                               extruder_nums)
+{
+    using namespace MultiNozzleUtils;
+    // extruder_nozzle_count > 1 on a single extruder is only written by the H3C rack sync.
+    if (extruder_nums != 1 || nozzle_groups.empty())
+        return {};
+    const auto &counts = print_config.extruder_nozzle_count.values;
+    const auto &vtypes = print_config.extruder_nozzle_volume_type.values;
+    if (counts.size() != 1 || counts.front() <= 1 || int(vtypes.size()) != counts.front())
+        return {};
+
+    std::map<NozzleVolumeType, int> from_slots, from_stats;
+    for (int v : vtypes)
+        ++from_slots[NozzleVolumeType(v)];
+    for (const auto &g : nozzle_groups)
+        from_stats[g.volume_type] += g.nozzle_count;
+    if (from_slots != from_stats) {
+        BOOST_LOG_TRIVIAL(warning) << __FUNCTION__ << ": per-slot nozzle types disagree with extruder_nozzle_stats, using type order";
+        return {};
+    }
+
+    std::vector<NozzleInfo> ret;
+    for (size_t slot = 0; slot < vtypes.size(); ++slot) {
+        NozzleInfo info;
+        info.diameter    = nozzle_groups.front().diameter;
+        info.volume_type = NozzleVolumeType(vtypes[slot]);
+        info.extruder_id = 0;
+        info.group_id    = static_cast<int>(slot);
+        ret.emplace_back(std::move(info));
+    }
+    return ret;
+}
+
 static std::vector<MultiNozzleUtils::NozzleGroupInfo> build_nozzle_groups(const PrintConfig& print_config, size_t extruder_nums)
 {
     std::vector<MultiNozzleUtils::NozzleGroupInfo> nozzle_groups;
@@ -1736,7 +1777,9 @@ static FilamentGroupContext build_filament_group_context(
     else
         context.group_info.filament_volume_map = std::vector<int>(filament_nums, (int)(NozzleVolumeType::nvtHybrid));
 
-    context.nozzle_info.nozzle_list          = build_nozzle_list(nozzle_groups);
+    context.nozzle_info.nozzle_list          = build_slot_ordered_nozzle_list(print_config, nozzle_groups, extruder_nums);
+    if (context.nozzle_info.nozzle_list.empty())
+        context.nozzle_info.nozzle_list = build_nozzle_list(nozzle_groups);
     context.nozzle_info.extruder_nozzle_list = build_extruder_nozzle_list(context.nozzle_info.nozzle_list);
 
     if (context.nozzle_info.nozzle_list.empty())
@@ -1894,10 +1937,17 @@ MultiNozzleUtils::LayeredNozzleGroupResult ToolOrdering::get_recommended_filamen
         // arrive from stale projects or CLI runs until the per-filament synthesis lands there).
         // Without valid maps the fully-manual request cannot be honoured; return the empty result,
         // the same failure an unsatisfiable create() yields.
+        // The maps may be shorter than the filament list, e.g. a 7-filament project after a sync added
+        // AMS slots: create() only reads used filaments, so accept maps that cover every used filament
+        // and pad them (and the extruder map) to the filament count.
         std::optional<LayeredNozzleGroupResult> nozzle_result;
-        if (print_config.filament_volume_map.values.size() == filament_nums &&
-            print_config.filament_nozzle_map.values.size() == filament_nums)
-            nozzle_result = LayeredNozzleGroupResult::create(used_filaments, manual_filament_map, print_config.filament_volume_map.values, print_config.filament_nozzle_map.values, get_extruder_nozzle_stats(print_config.extruder_nozzle_stats.values), diameter);
+        const size_t max_used = used_filaments.empty() ? 0 : size_t(*std::max_element(used_filaments.begin(), used_filaments.end())) + 1;
+        auto padded = [filament_nums](std::vector<int> v) { if (v.size() < filament_nums) v.resize(filament_nums, 0); return v; };
+        if (print_config.filament_volume_map.values.size() >= max_used &&
+            print_config.filament_nozzle_map.values.size() >= max_used && manual_filament_map.size() >= max_used)
+            nozzle_result = LayeredNozzleGroupResult::create(used_filaments, padded(manual_filament_map), padded(print_config.filament_volume_map.values),
+                                                             padded(print_config.filament_nozzle_map.values),
+                                                             get_extruder_nozzle_stats(print_config.extruder_nozzle_stats.values), diameter);
         if (nozzle_result)
             return *nozzle_result;
         // Orca: the pinned layout can't be met by the current rack (e.g. a project or printer sync

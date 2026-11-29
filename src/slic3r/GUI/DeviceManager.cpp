@@ -1075,6 +1075,9 @@ void MachineObject::store_version_info(const DevFirmwareVersionInfo& info)
         // the rack upgrade UI can read per-nozzle versions. isWTM() is false for every non-rack
         // printer's modules, so this branch never fires outside H2C.
         m_nozzle_system->AddFirmwareInfoWTM(info);
+    } else if (info.isHE()) {
+        // H3C PrintTool firmware (SN and version per rack position), shown in Hotends Info.
+        m_nozzle_system->AddFirmwareInfoHE(info);
     } else if (info.isExhaustFan()) {
         exhaustfan_version_info = info;
     } else if (info.isHmshub()) {
@@ -5198,6 +5201,40 @@ void MachineObject::get_firmware_info()
 bool MachineObject::is_firmware_info_valid()
 {
     return m_firmware_valid;
+}
+
+
+// The H3C reports an external input per PrintTool (id 255 - rack position), and keeps the spool
+// last set on each one even while that PrintTool is fed from the AMS. As BambuStudio binds each
+// rack nozzle to one source, an external input counts only when its PrintTool uses it: the slot it
+// reports feeding it now, else the rack-matching AMS slot (none for the TPU285 PrintTool), else it.
+bool MachineObject::is_external_input_in_use(int vt_id) const
+{
+    if (printer_type != "N10")
+        return true;
+    const auto *nozzles = GetNozzleSystem();
+    if (!nozzles || !nozzles->GetNozzleRack())
+        return true;
+    const auto &rack_nozzles = nozzles->GetRackNozzles();
+    if (rack_nozzles.empty())
+        return true; // rack not reported yet: show the input rather than hide a real spool
+    const auto  it           = rack_nozzles.find(255 - vt_id);
+    if (it == rack_nozzles.end())
+        return false; // no PrintTool at that position
+    const DevNozzle &nozzle = it->second;
+    auto fila = GetFilaSystem();
+    if (auto now = nozzle.GetSlotNow()) {
+        if (now->first == vt_id)
+            return true;
+        if (fila && fila->GetAmsTray(std::to_string(now->first), std::to_string(now->second)))
+            return false;
+    }
+    if (nozzle.GetNozzleFlowType() != NozzleFlowType::T_FLOW && fila) {
+        for (const auto &[ams_id, ams] : fila->GetAmsList())
+            if (ams && ams->GetSlotCount() == int(rack_nozzles.size()) && ams->GetTray(std::to_string(it->first)))
+                return false;
+    }
+    return true;
 }
 
 

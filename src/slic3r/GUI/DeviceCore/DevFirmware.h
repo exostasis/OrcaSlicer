@@ -1,4 +1,6 @@
 #pragma once
+#include <algorithm>
+#include <cctype>
 #include "DevFirmware.h"
 
 #include <nlohmann/json.hpp>
@@ -50,6 +52,9 @@ public:
     bool isRotary() const { return product_name.Contains("Rotary"); }// Rotary Attachment
     bool isExtinguishSystem() const { return product_name.Contains("Extinguishing System"); }// Auto Fire Extinguishing System
     bool isWTM() const { return name.find("wtm") != std::string::npos; } // nozzle
+    // H3C PrintTool firmware: "he<rack position>" (he0..he8)
+    bool isHE() const { return name.size() > 2 && name.rfind("he", 0) == 0 &&
+                               std::all_of(name.begin() + 2, name.end(), [](unsigned char c) { return std::isdigit(c) != 0; }); }
     bool isExhaustFan() const { return product_name.Contains("Exhaust Fan"); }
     bool isHmshub() const { return product_name.find("Filament Buffer") != std::string::npos; }
     bool isFilaTrackSwitch() const { return product_name.find("Filament Track") != std::string::npos; }

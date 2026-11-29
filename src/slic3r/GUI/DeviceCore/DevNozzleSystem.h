@@ -72,6 +72,9 @@ namespace Slic3r
        wxString GetNozzleFlowTypeStr() const { return GetNozzleFlowTypeStr(m_nozzle_flow); }
        wxString GetNozzleTypeStr() const { return GetNozzleTypeStr(m_nozzle_type); }
 
+       // the (ams_id, slot_id) feeding this nozzle now, from the device's "snow"; none when unreported or 0xff
+       std::optional<std::pair<int, int>> GetSlotNow() const { return m_slot_now; }
+
        std::string GetFilamentId() const { return m_fila_id; }
        std::string GetFilamentColor() const { return m_filament_clr; }
 
@@ -101,6 +104,8 @@ namespace Slic3r
 
        int   m_stat = 0;
        float m_wear = 0.0f;
+
+       std::optional<std::pair<int, int>> m_slot_now; // (ams_id, slot_id) feeding the nozzle now
 
        std::string m_fila_id;      // main material
        std::string m_filament_clr; // main color
@@ -160,6 +165,7 @@ namespace Slic3r
 
        /* firmware */
        void AddFirmwareInfoWTM(const DevFirmwareVersionInfo& info);// route a "wtm/<id>" module version to the rack nozzle, else to the extruder nozzle
+       void AddFirmwareInfoHE(const DevFirmwareVersionInfo& info);// route an H3C "he<n>" module version to rack nozzle n
        void ClearFirmwareInfoWTM();
        DevFirmwareVersionInfo GetExtruderNozzleFirmware() const { return m_ext_nozzle_firmware_info; }
 

@@ -961,6 +961,8 @@ public:
     /*get ams slot info*/
     bool    contains_tray(const std::string &ams_id, const std::string &tray_id) const;
     DevAmsTray get_tray(const std::string &ams_id, const std::string &tray_id) const;/*use contains_tray() check first*/
+    // H3C: whether the external input vt_id feeds its PrintTool now (always true elsewhere)
+    bool is_external_input_in_use(int vt_id) const;
 
     /*for parse new info*/
     bool check_enable_np(const nlohmann::json& print) const;

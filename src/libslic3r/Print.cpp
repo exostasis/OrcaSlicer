@@ -569,6 +569,10 @@ bool Print::invalidate_state_by_config_options(const ConfigOptionResolver & /* n
             || opt_key == "toolchange_cyclic_first_layer"
             || opt_key == "extruder_ams_count"
             || opt_key == "extruder_nozzle_stats"
+            || opt_key == "extruder_nozzle_count"
+            || opt_key == "extruder_nozzle_volume_type"
+            || opt_key == "extruder_nozzle_diameter"
+            || opt_key == "extruder_nozzle_slot"
             || opt_key == "filament_nozzle_map"
             || opt_key == "filament_volume_map"
             || opt_key == "filament_adhesiveness_category"
@@ -4992,7 +4996,13 @@ void Print::finalize_first_layer_convex_hull()
 
 void Print::update_filament_maps_to_config(std::vector<int> f_maps, std::vector<int> f_volume_maps, std::vector<int> f_nozzle_maps)
 {
-    if ((m_config.filament_map.values != f_maps) || (m_config.filament_volume_map.values != f_volume_maps) || (m_config.filament_nozzle_map.values != f_nozzle_maps))
+    // Orca: in Nozzle Manual the user's maps are the input, not a result: the engine renumbers the
+    // nozzles (and may pad the maps to the filament count), so writing its maps back makes the
+    // plate's maps differ from the print's on the next apply, which discards the finished slice
+    // and keeps Print/Send disabled. G-code reads the per-layer nozzles from the grouping result.
+    const bool keep_user_maps = m_config.filament_map_mode.value == fmmNozzleManual;
+    if (!keep_user_maps &&
+        ((m_config.filament_map.values != f_maps) || (m_config.filament_volume_map.values != f_volume_maps) || (m_config.filament_nozzle_map.values != f_nozzle_maps)))
     {
         BOOST_LOG_TRIVIAL(info) << __FUNCTION__ << boost::format(": filament maps changed after pre-slicing.");
         m_ori_full_print_config.option<ConfigOptionInts>("filament_map", true)->values = f_maps;

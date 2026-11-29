@@ -6163,6 +6163,82 @@ void Sidebar::on_bed_type_change(BedType bed_type)
  * @param obj The MachineObject representing the connected printer (nullable)
  * @return Map of tray indices to filament configurations
  */
+// H3C: one extruder holding a rack of PrintTools. The dual-extruder nozzle sync (get_nozzle_options) does
+// not cover it, so the rack layout stayed at the preset default (e.g. "Standard#8|TPU285#1") whatever the
+// printer holds. Count the reported PrintTools by flow type and store that as the extruder's nozzle stats.
+static bool sync_h3c_rack_nozzle_stats(MachineObject *obj)
+{
+    if (!obj || obj->printer_type != "N10")
+        return false;
+    const auto *nozzles       = obj->GetNozzleSystem();
+    auto       *preset_bundle = wxGetApp().preset_bundle;
+    if (!nozzles || !nozzles->GetNozzleRack() || !preset_bundle)
+        return false;
+    std::map<NozzleVolumeType, int> counts;
+    auto add = [&counts](const DevNozzle &n) {
+        if (n.IsEmpty() || n.GetNozzleDiameter() <= 0.f || n.GetNozzleFlowType() == NozzleFlowType::NONE_FLOWTYPE)
+            return;
+        ++counts[DevNozzle::ToNozzleVolumeType(n.GetNozzleFlowType())];
+    };
+    for (const auto &it : nozzles->GetRackNozzles()) add(it.second);
+    for (const auto &it : nozzles->GetExtNozzles()) add(it.second);
+    if (counts.empty())
+        return false;
+
+    bool clear_all = true;
+    for (const auto &[type, count] : counts) {
+        setExtruderNozzleCount(preset_bundle, 0, type, count, clear_all);
+        clear_all = false;
+    }
+    setNozzleStatsFromMachine(true);
+
+    // Per-slot layout, as BambuStudio stores it: slicing numbers the nozzles by rack slot, which is
+    // how the printer reads the job. Only for a full rack (every slot 0..n-1 holds a known nozzle);
+    // otherwise clear it so slicing falls back to type order.
+    {
+        auto &printer_config = preset_bundle->printers.get_edited_preset().config;
+        std::vector<int> slot_types;
+        std::vector<double> slot_diameters;
+        const auto &rack = nozzles->GetRackNozzles();
+        for (int pos = 0;; ++pos) {
+            auto it = rack.find(pos);
+            if (it == rack.end())
+                break;
+            const DevNozzle &n = it->second;
+            if (n.IsEmpty() || n.GetNozzleDiameter() <= 0.f || n.GetNozzleFlowType() == NozzleFlowType::NONE_FLOWTYPE) {
+                slot_types.clear();
+                break;
+            }
+            slot_types.push_back(int(DevNozzle::ToNozzleVolumeType(n.GetNozzleFlowType())));
+            slot_diameters.push_back(std::round(double(n.GetNozzleDiameter()) * 100.) / 100.);
+        }
+        if (slot_types.size() != rack.size())
+            slot_types.clear();
+        printer_config.option<ConfigOptionInts>("extruder_nozzle_count", true)->values = {slot_types.empty() ? 1 : int(slot_types.size())};
+        auto *vt = printer_config.option<ConfigOptionEnumsGeneric>("extruder_nozzle_volume_type", true);
+        std::vector<int> slots;
+        for (int i = 0; i < int(slot_types.size()); ++i)
+            slots.push_back(i);
+        if (slot_types.empty())
+            vt->values = {int(nvtStandard)};
+        else
+            vt->values = slot_types;
+        printer_config.option<ConfigOptionFloats>("extruder_nozzle_diameter", true)->values =
+            slot_diameters.empty() || slot_types.empty() ? std::vector<double>{0.4} : slot_diameters;
+        printer_config.option<ConfigOptionInts>("extruder_nozzle_slot", true)->values = slots;
+        BOOST_LOG_TRIVIAL(info) << __FUNCTION__ << ": per-slot nozzle types " << vt->serialize();
+    }
+
+    auto *types = preset_bundle->project_config.option<ConfigOptionEnumsGeneric>("nozzle_volume_type");
+    if (types && !types->values.empty()) {
+        types->values[0] = counts.size() > 1 ? int(nvtHybrid) : int(counts.begin()->first);
+        updateNozzleCountDisplay(preset_bundle, 0, NozzleVolumeType(types->values[0]));
+    }
+    const auto *stats = preset_bundle->printers.get_edited_preset().config.option<ConfigOptionStrings>("extruder_nozzle_stats");
+    BOOST_LOG_TRIVIAL(info) << __FUNCTION__ << ": rack from printer " << (stats ? stats->serialize() : std::string());
+    return true;
+}
+
 std::map<int, DynamicPrintConfig> Sidebar::build_filament_ams_list(MachineObject* obj)
 {
     std::map<int, DynamicPrintConfig> filament_ams_list;
@@ -6205,6 +6281,11 @@ std::map<int, DynamicPrintConfig> Sidebar::build_filament_ams_list(MachineObject
     if (obj->ams_support_virtual_tray) {
         int extruder = 0x10000; // Main (first) extruder at right
         for (auto & vt_tray : obj->vt_slot) {
+            if (obj->printer_type == "N10" && !obj->is_external_input_in_use(std::stoi(vt_tray.id))) {
+                BOOST_LOG_TRIVIAL(info) << "build_filament_ams_list: skip external input " << vt_tray.id
+                                        << " (" << vt_tray.m_fila_type << "), its PrintTool is fed from another slot";
+                continue;
+            }
             filament_ams_list.emplace(extruder + stoi(vt_tray.id), build_tray_config(vt_tray, "Ext",vt_tray.id, "0"));//254 or 255
             if (obj->is_multi_extruders())
                 extruder = 0;
@@ -6450,8 +6531,10 @@ std::optional<Ops::Refusal> Sidebar::sync_ams_list(bool is_from_big_sync_btn)
     // Force load ams list
     DeviceManager* devices = wxGetApp().getDeviceManager();
     auto           obj     = devices != nullptr ? devices->get_selected_machine() : nullptr;
-    if (obj)
+    if (obj) {
         GUI::wxGetApp().sidebar().load_ams_list(obj);
+        sync_h3c_rack_nozzle_stats(obj);
+    }
     if (std::optional<Ops::Refusal> refusal = Ops::ams_sync_refusal(Ops::ams_sync_state(), std::nullopt)) {
         // The warning that says why, with its way to the Device page. With no printer there is none.
         const std::string code = refusal->code;
@@ -10042,7 +10125,19 @@ std::vector<size_t> Plater::priv::load_files(const std::vector<fs::path>& input_
                                     for (std::string& id : ids->values)
                                         id = agent->to_orca_filament_id(id);
                             }
+                            // Orca: extruder_nozzle_stats (the hotend rack) is not a preset option, so splitting
+                            // the project config into presets drops it and the printer keeps its default rack.
+                            // Nozzle Manual pins then point at nozzle types the rack doesn't list. Carry the
+                            // project's rack over to the edited printer preset, as the CLI uses it.
+                            std::optional<ConfigOptionStrings> project_nozzle_stats;
+                            if (auto *stats = config.opt<ConfigOptionStrings>("extruder_nozzle_stats"); stats && !stats->values.empty())
+                                project_nozzle_stats = *stats;
                             preset_bundle->load_config_model(filename.string(), std::move(config), file_version, &published_config);
+                            if (project_nozzle_stats) {
+                                auto &printer_config = preset_bundle->printers.get_edited_preset().config;
+                                printer_config.option<ConfigOptionStrings>("extruder_nozzle_stats", true)->values = project_nozzle_stats->values;
+                                BOOST_LOG_TRIVIAL(info) << "load_files: extruder_nozzle_stats from project " << project_nozzle_stats->serialize();
+                            }
                             if (config_loaded_out != nullptr)
                                 *config_loaded_out = true;
 
@@ -10622,9 +10717,25 @@ std::vector<size_t> Plater::priv::load_files(const std::vector<fs::path>& input_
                                 sync_printer_info = wxGetApp().app_config->get("sync_after_load_file_show_flag") == "true";
                             }
                             if (sync_printer_info) {
+                                const bool model_changed = printer_preset.get_current_printer_type(preset_bundle) != machine_type;
+                                // Read before switching: the switch saves the current (project's) plate as this printer's.
+                                const std::string saved_bed_type = wxGetApp().app_config->get_printer_setting(machine_preset->name, "curr_bed_type");
                                 Tab *printer_tab = GUI::wxGetApp().get_tab(Preset::Type::TYPE_PRINTER);
                                 printer_tab->select_preset(machine_preset->name);
                                 if (obj->is_multi_extruders()) GUI::wxGetApp().sidebar().sync_extruder_list();
+                                else sync_h3c_rack_nozzle_stats(obj);
+                                // The project's plate was chosen for the printer it was saved for. Switching to
+                                // another model takes that printer's plate, as BambuStudio does: the one last used
+                                // on it, else its default. (Sidebar::update_presets skips this while a project loads.)
+                                if (model_changed) {
+                                    Sidebar &sidebar = GUI::wxGetApp().sidebar();
+                                    sidebar.reset_bed_type_combox_choices();
+                                    int bed_type = saved_bed_type.empty() ? 0 : atoi(saved_bed_type.c_str());
+                                    if (bed_type <= 0 || bed_type >= btCount)
+                                        bed_type = preset_bundle->printers.get_edited_preset().get_default_bed_type(preset_bundle);
+                                    sidebar.set_bed_type_accord_combox(BedType(bed_type));
+                                    BOOST_LOG_TRIVIAL(info) << "load_files: printer model changed, bed type set to " << bed_type;
+                                }
                             }
                         }
                     }
@@ -20836,26 +20947,42 @@ Preset *get_printer_preset(const MachineObject *obj)
     if (!obj)
         return nullptr;
 
-    Preset       *printer_preset = nullptr;
+    // The diameter the printer works with. A rack printer (H3C) can report an empty toolhead,
+    // so fall back to the diameter most of its known nozzles have; with nothing known, 0.4.
+    // Without this every preset of the model matched as "unknown" and the last one (0.8) won.
+    float diameter = obj->GetExtderSystem()->GetNozzleDiameter(0);
+    if (diameter <= 0.f) {
+        std::map<int, int> counts; // diameter in 1/100 mm -> nozzle count
+        if (const auto *nozzles = obj->GetNozzleSystem()) {
+            for (const auto &it : nozzles->GetExtNozzles())
+                if (it.second.m_diameter > 0.f) ++counts[int(std::lround(it.second.m_diameter * 100.f))];
+            if (nozzles->GetNozzleRack())
+                for (const auto &it : nozzles->GetRackNozzles())
+                    if (it.second.m_diameter > 0.f) ++counts[int(std::lround(it.second.m_diameter * 100.f))];
+        }
+        int best = 0;
+        for (const auto &[d, n] : counts)
+            if (best == 0 || n > counts[best]) best = d;
+        diameter = best > 0 ? best / 100.f : 0.4f;
+    }
 
+    Preset       *exact = nullptr, *fallback = nullptr;
     PresetBundle *preset_bundle  = wxGetApp().preset_bundle;
+    const std::string printer_type = obj->get_show_printer_type();
     for (auto printer_it = preset_bundle->printers.begin(); printer_it != preset_bundle->printers.end(); printer_it++) {
         // only use system printer preset
         if (!printer_it->is_system)
             continue;
-
-        ConfigOption       *printer_nozzle_opt  = printer_it->config.option("nozzle_diameter");
-        ConfigOptionFloats *printer_nozzle_vals = nullptr;
-        if (printer_nozzle_opt) printer_nozzle_vals = dynamic_cast<ConfigOptionFloats *>(printer_nozzle_opt);
-        std::string model_id = printer_it->get_current_printer_type(preset_bundle);
-
-        std::string printer_type = obj->get_show_printer_type();
-        bool nozzle_diameter_matches_or_unknown = printer_nozzle_vals && obj->GetExtderSystem()->NozzleDiameterMatchesOrUnknown(0, printer_nozzle_vals->get_at(0));
-        if (model_id.compare(printer_type) == 0 && nozzle_diameter_matches_or_unknown) {
-            printer_preset = &(*printer_it);
-        }
+        auto *printer_nozzle_vals = dynamic_cast<ConfigOptionFloats *>(printer_it->config.option("nozzle_diameter"));
+        if (!printer_nozzle_vals || printer_it->get_current_printer_type(preset_bundle) != printer_type)
+            continue;
+        const double preset_diameter = printer_nozzle_vals->get_at(0);
+        if (std::fabs(preset_diameter - diameter) < 1e-3)
+            exact = &(*printer_it);
+        else if (!fallback || std::fabs(preset_diameter - 0.4) < 1e-3)
+            fallback = &(*printer_it);
     }
-    return printer_preset;
+    return exact ? exact : fallback;
 }
 
 bool Plater::check_printer_initialized(MachineObject *obj, bool only_warning, bool popup_warning)

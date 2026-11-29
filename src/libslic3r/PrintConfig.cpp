@@ -6615,6 +6615,24 @@ void PrintConfigDef::init_fff_params()
     // instead. Kept registered so a project/config carrying it loads without an unknown-option
     // substitution warning. Registers the physical types only (no Hybrid).
     // Internal use only, no translation.
+    // Per-slot diameter and physical slot of each nozzle (flat, same order as extruder_nozzle_volume_type),
+    // and which nozzle the AMS feeds, as BambuStudio writes them for the H3C (the printer checks them).
+    def = this->add("extruder_nozzle_diameter", coFloats);
+    def->label = "extruder nozzle diameter";
+    def->tooltip = "Per-slot nozzle diameter, flat list in physical nozzle order.";
+    def->mode = comDevelop;
+    def->set_default_value(new ConfigOptionFloats{ 0.4 });
+
+    def = this->add("extruder_nozzle_slot", coInts);
+    def->label = "extruder nozzle slot";
+    def->tooltip = "Physical slot index for each installed nozzle.";
+    def->mode = comDevelop;
+    def->set_default_value(new ConfigOptionInts{});
+
+    def = this->add("ams_nozzle_idx", coInts);
+    def->mode = comDevelop;
+    def->set_default_value(new ConfigOptionInts{ 0 });
+
     def = this->add("extruder_nozzle_volume_type", coEnums);
     def->label = "Extruder nozzle volume type";
     def->tooltip = "Nozzle volume type per physical nozzle of an extruder.";

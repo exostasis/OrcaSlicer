@@ -4316,21 +4316,43 @@ void GCode::_do_export(Print& print, GCodeOutputStream &file, ThumbnailsGenerato
         file.write_format(";%s\n", GCodeProcessor::reserved_tag(GCodeProcessor::ETags::Total_Layer_Number_Placeholder).c_str());
         //Orca: extra check for bbl printer
         if (is_bbl_printers) {
-            if (print.calib_params().mode == CalibMode::Calib_None) { // Don't support skipping in cali mode
-                // list all label_object_id with sorted order here
+            // As BambuStudio: label objects for skipping only with 2..64 instances and outside calibration.
+            // A single labelled object (label_object_enabled with M624/M625) is refused by the H3C
+            // ("Printer incompatible with sliced file", 0502-4010).
+            if (print.num_object_instances() <= g_max_label_object && // Don't support too many objects on one plate
+                print.num_object_instances() > 1 &&                   // Don't support skipping single object
+                print.calib_params().mode == CalibMode::Calib_None) { // Don't support skipping in cali mode
+                // list all label_object_id with sorted order here, with each object's height
                 m_enable_exclude_object = true;
-                m_label_objects_ids.clear();
-                m_label_objects_ids.reserve(print.num_object_instances());
-                for (const PrintObject *print_object : print.objects())
+                std::vector<std::pair<size_t, coordf_t>> label_object_heights;
+                label_object_heights.reserve(print.num_object_instances());
+                for (const PrintObject *print_object : print.objects()) {
+                    const auto &object_layers     = print_object->layers();
+                    coordf_t    object_max_height = object_layers.empty() ? 0 : object_layers.back()->print_z;
                     for (const PrintInstance &print_instance : print_object->instances())
-                        m_label_objects_ids.push_back(print_instance.model_instance->get_labeled_id());
-
-                std::sort(m_label_objects_ids.begin(), m_label_objects_ids.end());
+                        label_object_heights.emplace_back(print_instance.model_instance->get_labeled_id(), object_max_height);
+                }
+                std::sort(label_object_heights.begin(), label_object_heights.end(),
+                          [](const auto &l, const auto &r) { return l.first < r.first; });
+                m_label_objects_ids.clear();
+                m_label_objects_ids.reserve(label_object_heights.size());
+                for (const auto &lh : label_object_heights)
+                    m_label_objects_ids.push_back(lh.first);
 
                 std::string objects_id_list = "; model label id: ";
                 for (auto it = m_label_objects_ids.begin(); it != m_label_objects_ids.end(); it++)
                     objects_id_list += (std::to_string(*it) + (it != m_label_objects_ids.end() - 1 ? "," : "\n"));
                 file.writeln(objects_id_list);
+
+                std::ostringstream object_max_height_list;
+                object_max_height_list << "; object max height: " << std::fixed << std::setprecision(2);
+                for (size_t idx = 0; idx < label_object_heights.size(); ++idx) {
+                    if (idx != 0)
+                        object_max_height_list << ",";
+                    object_max_height_list << label_object_heights[idx].second;
+                }
+                object_max_height_list << '\n';
+                file.writeln(object_max_height_list.str());
             } else {
                 m_enable_exclude_object = false;
                 m_label_objects_ids.clear();
@@ -5093,11 +5115,18 @@ void GCode::export_layer_filaments(GCodeProcessorResult* result)
 
     int prev_sequence_filament = -1;
     int prev_sequence_nozzle = -1;
+    // The logical nozzle (group id), as BambuStudio records it: on a rack printer that is the nozzle the
+    // filament prints on (H3C: its rack slot), which the printer checks against filament_sequence.json.
+    // Without a grouping result it is the filament's extruder, as before.
+    const auto group_result = m_print->get_layered_nozzle_group_result();
     for (size_t layer_idx = 0; layer_idx < m_sorted_layer_filaments.size(); ++layer_idx) {
         for (unsigned int filament_id : m_sorted_layer_filaments[layer_idx]) {
-            int nozzle_id = 0;
+            int extruder_id = 0;
             if (filament_id < filament_map.size() && filament_map[filament_id] > 0)
-                nozzle_id = filament_map[filament_id] - 1;
+                extruder_id = filament_map[filament_id] - 1;
+            int nozzle_id = nozzle_id_for_gcode_placeholder(group_result, int(filament_id), extruder_id, int(layer_idx));
+            if (nozzle_id < 0)
+                nozzle_id = extruder_id;
             if (prev_sequence_nozzle != nozzle_id || prev_sequence_filament != static_cast<int>(filament_id)) {
                 result->nozzle_change_sequence.emplace_back(static_cast<unsigned int>(nozzle_id));
                 result->filament_change_sequence.emplace_back(filament_id);

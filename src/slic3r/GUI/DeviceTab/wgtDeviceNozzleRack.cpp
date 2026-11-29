@@ -176,7 +176,13 @@ public:
     };
 
 public:
-    void SetLabel(const wxString& new_label) { m_title_label->SetLabel(new_label); }
+    void SetLabel(const wxString& new_label)
+    {
+        if (m_title_label->GetLabel() == new_label)
+            return; // called on every device update; relabel only on a change
+        m_title_label->SetLabel(new_label);
+        Layout();
+    }
 
 private:
     Label* m_title_label;
@@ -389,11 +395,15 @@ StaticBox* wgtDeviceNozzleRackArea::CreateNozzleBox(const std::vector<int> nozzl
 
 static void s_update_title(const std::shared_ptr<DevNozzleRack> rack, wgtDeviceNozzleRackTitle* title_label)
 {
-    wxString title = _L("Induction Hotend Rack");
+    // The H3C's PrintTool rack is not an induction hotend rack (that is the H2C's).
+    const DevNozzleSystem *nozzle_system = rack ? rack->GetNozzleSystem() : nullptr;
+    const bool is_h3c = nozzle_system && nozzle_system->GetOwner() && nozzle_system->GetOwner()->printer_type == "N10";
+    wxString title = is_h3c ? _L("Rack") : _L("Induction Hotend Rack");
     if (rack && (rack->GetReadingCount() > 0))
     {
         // TRN %d/%d is the hotend being read and the number of hotends to read.
-        title = wxString::Format(_L("Induction Hotend Rack: Reading %d/%d"), rack->GetReadingIdx(), rack->GetReadingCount());
+        title = is_h3c ? wxString::Format(_L("Rack: Reading %d/%d"), rack->GetReadingIdx(), rack->GetReadingCount())
+                       : wxString::Format(_L("Induction Hotend Rack: Reading %d/%d"), rack->GetReadingIdx(), rack->GetReadingCount());
     }
 
     title_label->SetLabel(title);
@@ -483,7 +493,7 @@ void wgtDeviceNozzleRackArea::UpdateRackInfo(std::weak_ptr<DevNozzleRack> rack)
     const auto& nozzle_rack = rack.lock();
     if (nozzle_rack)
     {
-        // s_update_title(nozzle_rack, m_title_nozzle_rack);
+        s_update_title(nozzle_rack, m_title_nozzle_rack);
         UpdateNozzleItems(m_nozzle_items, nozzle_rack);
         m_rack_pos_panel->UpdateRackPos(nozzle_rack);
         m_btn_read_all->Enable(nozzle_rack->CtrlCanReadAll());

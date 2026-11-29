@@ -421,6 +421,15 @@ void DevNozzleSystem::AddFirmwareInfoWTM(const DevFirmwareVersionInfo& info)
     }
 }
 
+void DevNozzleSystem::AddFirmwareInfoHE(const DevFirmwareVersionInfo& info)
+{
+    try {
+        m_nozzle_rack->AddNozzleFirmwareInfo(std::stoi(info.name.substr(2)), info); // "he<n>" -> rack nozzle n
+    } catch (const std::exception& e) {
+        BOOST_LOG_TRIVIAL(error) << __FUNCTION__ << ": Invalid nozzle ID in firmware name: " << info.name << ", error: " << e.what();
+    }
+}
+
 void DevNozzleSystem::ClearFirmwareInfoWTM()
 {
     m_ext_nozzle_firmware_info = DevFirmwareVersionInfo();
@@ -591,6 +600,11 @@ void DevNozzleSystemParser::ParseV2_0(const json& device_json, DevNozzleSystem* 
 
             DevJsonValParser::ParseVal(njon, "fila_id", nozzle_obj.m_fila_id);
             DevJsonValParser::ParseVal(njon, "wear", nozzle_obj.m_wear);
+            if (njon.contains("snow") && njon["snow"].is_number_integer()) {
+                const int snow = njon["snow"].get<int>();
+                if (DevUtil::get_flag_bits(snow, 0, 8) != 0xff)
+                    nozzle_obj.m_slot_now = std::make_pair(DevUtil::get_flag_bits(snow, 8, 8), DevUtil::get_flag_bits(snow, 0, 8));
+            }
             if (njon.contains("p_t"))/*maybe not contains*/
             {
                 nozzle_obj.m_nozzle_print_time = njon["p_t"].get<int>();

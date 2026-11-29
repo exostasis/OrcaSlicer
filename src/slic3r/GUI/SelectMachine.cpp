@@ -1319,6 +1319,10 @@ bool SelectMachineDialog::do_ams_mapping(MachineObject *obj_,bool use_ams)
     //single nozzle
     else {
         map_opt = { false, true, false, false }; //four values: use_left_ams, use_right_ams, use_left_ext, use_right_ext
+        // H3C: each PrintTool has its own external input (the TPU285 tool is usually fed from one), so
+        // offer them alongside the AMS, as the sidebar sync does.
+        if (obj_->printer_type == "N10")
+            map_opt[3] = true;
         if (!use_ams) {
             map_opt[1] = false;
             map_opt[3] = true;
@@ -1769,6 +1773,41 @@ void SelectMachineDialog::update_pa_value_option(MachineObject *obj)
         && m_checkbox_list["flow_cali"]->IsShown()
         && m_checkbox_list["flow_cali"]->getValue() == "off";
     it->second->Show(show_pa);
+}
+
+// As BambuStudio: when every mapped filament is TPU or Aero, turn Flow Dynamics Calibration off.
+// The printer cannot run it for them, and an H3C refuses a TPU285 job sent with it on ("Printer
+// incompatible with sliced file", 0502-4010). Runs after (re)mapping; the person can still turn it
+// back on for a mixed print.
+void SelectMachineDialog::check_tpu_aero_flow_cali(MachineObject* obj)
+{
+    if (!obj) return;
+    auto it = m_checkbox_list.find("flow_cali");
+    if (it == m_checkbox_list.end() || !it->second->IsShown()) return;
+    if (m_ams_mapping_result.empty()) return;
+
+    auto is_tpu_or_aero = [](const std::string &fila_type) {
+        return fila_type.find("TPU") != std::string::npos || fila_type.find("Aero") != std::string::npos ||
+               fila_type.find("AERO") != std::string::npos;
+    };
+
+    bool all_tpu_or_aero = true;
+    bool has_mapped      = false;
+    for (const auto &fila : m_ams_mapping_result) {
+        if (fila.tray_id < 0) continue;
+        if (!obj->contains_tray(fila.ams_id, fila.slot_id)) continue;
+        has_mapped = true;
+        if (!is_tpu_or_aero(obj->get_tray(fila.ams_id, fila.slot_id).get_filament_type())) {
+            all_tpu_or_aero = false;
+            break;
+        }
+    }
+
+    if (has_mapped && all_tpu_or_aero && it->second->getValue() != "off") {
+        BOOST_LOG_TRIVIAL(info) << __FUNCTION__ << ": all mapped filaments are TPU/Aero, flow dynamics calibration off";
+        it->second->setValue("off");
+        on_flow_cali_option_changed();
+    }
 }
 
 void SelectMachineDialog::on_flow_cali_option_changed()
@@ -3949,6 +3988,10 @@ void SelectMachineDialog::on_set_finish_mapping(wxCommandEvent &evt)
     }
 
     update_filament_change_count();
+
+    // Re-check the flow calibration default after a manual mapping change, as BambuStudio.
+    if (DeviceManager *dev = wxGetApp().getDeviceManager())
+        check_tpu_aero_flow_cali(dev->get_selected_machine());
 }
 
 void SelectMachineDialog::on_print_job_cancel(wxCommandEvent &evt)
@@ -4862,6 +4905,7 @@ void SelectMachineDialog::update_show_status(MachineObject* obj_)
     if (m_ams_mapping_result.empty()) {
         do_ams_mapping(obj_, true);
         update_filament_change_count();
+        check_tpu_aero_flow_cali(obj_);
     }
 
     /* multi color external change assist*/

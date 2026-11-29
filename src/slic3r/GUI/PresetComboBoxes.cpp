@@ -631,12 +631,22 @@ bool PresetComboBox::add_ams_filaments(std::string selected, bool alias_name)
         m_first_ams_filament = GetCount();
         auto &filaments      = m_collection->get_presets();
 
+        // Badge text for a tray: AMS 3H trays are named "AMS 3H-<unit>-<slot>", and the "AMS " prefix
+        // repeats the section header, so the badge shows "3H-<unit>-<slot>".
+        auto badge_label = [](const std::string &tray_name) {
+            return boost::algorithm::starts_with(tray_name, "AMS ") ? tray_name.substr(4) : tray_name;
+        };
+        // Size the badge to the longest label so names like "3H-1-1" aren't clipped.
         int icon_width = 24;
-        for (auto &entry : m_preset_bundle->filament_ams_list) {
-            auto &      tray        = entry.second;
-            auto  name = tray.opt_string("tray_name", 0u);
-            if (name.size() > 3)
-                icon_width = 32;
+        {
+            wxMemoryDC dc;
+            dc.SetFont(::Label::Body_12);
+            for (auto &entry : m_preset_bundle->filament_ams_list) {
+                auto name = badge_label(entry.second.opt_string("tray_name", 0u));
+                if (name.size() > 3)
+                    icon_width = std::max(icon_width, 32);
+                icon_width = std::max(icon_width, dc.GetTextExtent(wxString::FromUTF8(name)).x + 6);
+            }
         }
 
         // Deduplicate by (tray_name, filament_id) so a filament shared by both extruders is
@@ -679,7 +689,7 @@ bool PresetComboBox::add_ams_filaments(std::string selected, bool alias_name)
             const_cast<Preset&>(*iter).is_visible = true;
             auto color = tray.opt_string("filament_colour", 0u);
             auto multi_color = tray.opt<ConfigOptionStrings>("filament_multi_colour")->values;
-            wxBitmap bmp(*get_extruder_color_icon(color, name, icon_width, 16));
+            wxBitmap bmp(*get_extruder_color_icon(color, badge_label(name), icon_width, 16));
             auto text = get_preset_name(*iter);
             int      item_id = Append(text, bmp.ConvertToImage(), &m_first_ams_filament + entry.first);
             SetFlag(GetCount() - 1, (int) FilamentAMSType::FROM_AMS);

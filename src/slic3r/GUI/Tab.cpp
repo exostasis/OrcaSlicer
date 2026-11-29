@@ -7828,8 +7828,13 @@ bool Tab::select_preset(
         // check if there is something in the cache to move to the new selected preset
         apply_config_from_cache();
 
-        // Orca: update presets for the selected printer
-        if (m_type == Preset::TYPE_PRINTER && wxGetApp().app_config->get_bool("remember_printer_config")) {
+        // Orca: update presets for the selected printer.
+        // Not while objects are on the plate: those are assigned to the project's filaments, which
+        // update_compatible has already moved to this printer's equivalents (same alias, e.g.
+        // "Bambu TPU 85A @BBL H2D" -> "Bambu TPU 85A @BBL H3C"). Restoring the filaments last used
+        // on this printer instead would silently reassign the objects (a TPU part to PLA).
+        const bool plate_has_objects = !wxGetApp().plater()->model().objects.empty();
+        if (m_type == Preset::TYPE_PRINTER && wxGetApp().app_config->get_bool("remember_printer_config") && !plate_has_objects) {
             m_preset_bundle->update_selections(*wxGetApp().app_config);
             const size_t filament_count = m_preset_bundle->filament_presets.size();
             wxGetApp().plater()->sidebar().on_filament_count_change(filament_count);
