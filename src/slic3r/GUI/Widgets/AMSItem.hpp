@@ -207,11 +207,23 @@ struct Caninfo
     float           k = 0.0f;
     float           n = 0.0f;
     std::vector<wxColour> material_cols;
+    // H3C (AMS 3H): the rack hotend this slot feeds, e.g. "0.4 HF", and whether that hotend is fed
+    // from its external input instead. Empty for other AMS units.
+    wxString        hotend_text;
+    bool            hotend_uses_ext = false;
+    bool            hotend_on_toolhead = false; // H3C: this slot's hotend is on the toolhead
+    std::string     ext_tray_id; // set when the slot shows its hotend's external spool: that input's id
+    bool            ext_is_bbl = false; // that external spool is Bambu filament read over NFC (view only)
 
 public:
     bool operator==(const Caninfo& other) const
     {
         if (can_id == other.can_id &&
+            hotend_text == other.hotend_text &&
+            hotend_uses_ext == other.hotend_uses_ext &&
+            hotend_on_toolhead == other.hotend_on_toolhead &&
+            ext_tray_id == other.ext_tray_id &&
+            ext_is_bbl == other.ext_is_bbl &&
             material_name == other.material_name &&
             material_colour == other.material_colour &&
             material_state == other.material_state &&
@@ -246,6 +258,18 @@ public:
     float                   current_temperature = INVALID_AMS_TEMPERATURE;
     AMSModel                ams_type = AMSModel::GENERIC_AMS;
     AMSModelOriginType      ext_type = AMSModelOriginType::GENERIC_EXT;
+    // H3C AMS 3H: shown as a generic AMS but reports humidity as a percentage with a temperature,
+    // as BambuStudio shows it, instead of the AMS 1's 1-5 (A-E) level.
+    bool                    humidity_percent_only = false;
+    // H3C AMS 3H zones. The main pill shows the unheated zone; a tinted pill and tinted slots show the
+    // heated zone. The texts are their tooltips.
+    wxString                dryer_text;
+    wxString                main_zone_text;
+    std::vector<int>        heated_slots; // 0-based
+    int                     heated_humidity = -1;
+    float                   heated_temperature = INVALID_AMS_TEMPERATURE;
+    bool                    heated_drying = false;
+    bool                    heated_zone = false; // this info drives the heated-zone pill
 
     // Orca: switch inlet (POS_IN_A/POS_IN_B) carried from the AMS-level DevAms::GetSwitcherPos(); empty on
     // printers without a Filament Track Switch. Drives inlet-aware panel placement (routes_to_main_extruder).
@@ -262,6 +286,15 @@ public:
             current_action == other.current_action &&
             curreent_filamentstep == other.curreent_filamentstep &&
             ams_humidity == other.ams_humidity &&
+            humidity_raw == other.humidity_raw &&
+            humidity_percent_only == other.humidity_percent_only &&
+            dryer_text == other.dryer_text &&
+            main_zone_text == other.main_zone_text &&
+            heated_slots == other.heated_slots &&
+            heated_humidity == other.heated_humidity &&
+            heated_temperature == other.heated_temperature &&
+            heated_drying == other.heated_drying &&
+            heated_zone == other.heated_zone &&
             left_dray_time == other.left_dray_time &&
             current_temperature == other.current_temperature &&
             ams_type == other.ams_type &&
@@ -287,7 +320,8 @@ public:
     bool parse_ams_info(MachineObject* obj, DevAms *ams, bool remain_flag = false, bool humidity_flag = false);
     void parse_ext_info(MachineObject* obj, DevAmsTray tray);
 
-    bool support_drying() const { return (ams_type == AMSModel::N3S_AMS) || (ams_type == AMSModel::N3F_AMS); };
+    bool support_drying() const { return (ams_type == AMSModel::N3S_AMS) || (ams_type == AMSModel::N3F_AMS) || heated_zone; };
+    bool is_heated_slot(const std::string &can_id) const;
     bool support_humidity() const { return  1 <= get_humidity_display_idx() && get_humidity_display_idx() <= 5; }
     Caninfo get_caninfo(const std::string& can_id, bool& found) const;
 
@@ -779,6 +813,7 @@ public:
 
     ScalableBitmap ams_sun_img;
     ScalableBitmap ams_drying_img;
+    ScalableBitmap ams_heating_img; // H3C heated zone while it heats
 
     bool     m_vams_loading{ false };
     AMSModel m_ams_model;
@@ -861,6 +896,15 @@ private:
     std::map<std::string, AMSLib*>      m_can_lib_list;
     //std::map<std::string, AMSRoad*>     m_can_road_list;
     AMSRoadUpPart* m_panel_road = { nullptr };
+    // H3C AMS 3H: more than four slots, shown in two rows with each slot's hotend under it.
+    bool                               m_multi_row = false;
+    std::map<std::string, wxStaticText*> m_hotend_labels;
+    std::map<std::string, wxStaticText*> m_ext_tags;
+    AMSHumidity*                         m_heated_humidity = nullptr;
+    void                                 ApplyHeatedTint();
+    void                                 RenderHotends(wxDC &dc); // H3C: per-slot lines down to its rack hotend
+    ScalableBitmap                       m_hotend_img;
+    ScalableBitmap                       m_hotend_empty_img;
     std::map<std::string, AMSrefresh*>  m_can_refresh_list;
     AMSHumidity* m_humidity = { nullptr };
 

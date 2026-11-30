@@ -143,6 +143,8 @@ void wgtDeviceNozzleRack::UpdateRackInfo(std::shared_ptr<DevNozzleRack> rack)
     DevNozzleSystem* nozzle_system = m_nozzle_rack.lock()->GetNozzleSystem();
     if (nozzle_system)
     {
+        // The H3C has one toolhead; the H2C's art shows its right ("R") nozzle with the left one beside it.
+        m_toolhead_panel->SetSingleToolhead(nozzle_system->GetOwner() && nozzle_system->GetOwner()->printer_type == "N10");
         m_toolhead_panel->UpdateToolHeadInfo(nozzle_system->GetExtNozzle(MAIN_EXTRUDER_ID));
         m_rack_area->UpdateRackInfo(m_nozzle_rack);
     }
@@ -221,6 +223,20 @@ void wgtDeviceNozzleRackToolHead::CreateGui()
     SetMaxSize(WX_DIP_SIZE(132, -1));
     SetMinSize(WX_DIP_SIZE(132, -1));
     SetSize(WX_DIP_SIZE(132, -1));
+}
+
+void wgtDeviceNozzleRackToolHead::SetSingleToolhead(bool single)
+{
+    if (m_single_toolhead == single)
+        return;
+    m_single_toolhead = single;
+    delete m_extruder_nozzle_normal;
+    delete m_extruder_nozzle_empty;
+    // H3C: its own toolhead art (N10 rack_extruder_images), as BambuStudio shows it.
+    m_extruder_nozzle_empty  = new ScalableBitmap(this, single ? "dev_rack_toolhead_unclamped" : "dev_rack_toolhead_empty", 98);
+    m_extruder_nozzle_normal = new ScalableBitmap(this, single ? "dev_rack_toolhead_clamped" : "dev_rack_toolhead_normal", 98);
+    m_toolhead_icon->SetBitmap(m_extruder_nozzle_exist ? SetNozzleBmpColor(m_extruder_nozzle_normal->bmp(), m_filament_color) : m_extruder_nozzle_empty->bmp());
+    m_toolhead_icon->Refresh();
 }
 
 void wgtDeviceNozzleRackToolHead::UpdateToolHeadInfo(const DevNozzle& extruder_nozzle)

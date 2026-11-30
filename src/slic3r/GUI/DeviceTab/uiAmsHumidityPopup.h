@@ -27,6 +27,7 @@ struct uiAmsHumidityInfo
     int humidity_percent = -1;
     float current_temperature;
     int left_dry_time = -1;
+    bool humidity_percent_only = false; // H3C AMS 3H: generic AMS that reports a percentage
 };
 
 /// </summary>

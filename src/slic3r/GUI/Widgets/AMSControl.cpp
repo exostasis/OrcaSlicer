@@ -290,7 +290,7 @@ AMSControl::AMSControl(wxWindow *parent, wxWindowID id, const wxPoint &pos, cons
                 obj = dev->get_selected_machine();
             }
 
-            if (info->ams_type == AMSModel::GENERIC_AMS)
+            if (info->ams_type == AMSModel::GENERIC_AMS && !info->humidity_percent_only)
             {
                 wxPoint img_pos = ClientToScreen(wxPoint(0, 0));
                 wxPoint popup_pos(img_pos.x - m_Humidity_tip_popup.GetSize().GetWidth() + FromDIP(150), img_pos.y - FromDIP(80));
@@ -299,7 +299,8 @@ AMSControl::AMSControl(wxWindow *parent, wxWindowID id, const wxPoint &pos, cons
                 int humidity_value = info->humidity_display_idx;
                 if (humidity_value > 0 && humidity_value <= 5) { m_Humidity_tip_popup.set_humidity_level(humidity_value); }
                 m_Humidity_tip_popup.Popup();
-            } else if (obj && obj->is_support_remote_dry && (info->ams_type == AMSModel::N3F_AMS || info->ams_type == AMSModel::N3S_AMS)){
+            } else if (obj && obj->is_support_remote_dry &&
+                       (info->ams_type == AMSModel::N3F_AMS || info->ams_type == AMSModel::N3S_AMS || info->humidity_percent_only /* H3C AMS 3H */)){
                 m_ams_dry_ctr_win->set_ams_id(info->ams_id);
 
                 wxPoint img_pos = ClientToScreen(wxPoint(0, 0));
@@ -637,7 +638,7 @@ void AMSControl::CreateAmsDoubleNozzle(const std::string &series_name, const std
     // Orca: place each AMS by its switch inlet when a Filament Track Switch is installed, else by the pinned
     // nozzle_id (routes_to_main_extruder). Switch-less machines are unaffected; ext spools keep nozzle_id.
     for (auto ams_info = m_ams_info.begin(); ams_info != m_ams_info.end(); ams_info++){
-        if (ams_info->cans.size() == GENERIC_AMS_SLOT_NUM){
+        if (ams_info->cans.size() >= GENERIC_AMS_SLOT_NUM /* AMS, and the H3C's nine-slot AMS 3H */){
             ams_info->routes_to_main_extruder() ? m_item_ids[MAIN_EXTRUDER_ID].push_back(ams_info->ams_id) : m_item_ids[DEPUTY_EXTRUDER_ID].push_back(ams_info->ams_id);
             AddAmsPreview(*ams_info, ams_info->ams_type);
             AddAms(*ams_info);
@@ -714,6 +715,9 @@ void AMSControl::CreateAmsDoubleNozzle(const std::string &series_name, const std
     m_sizer_prv_right->Layout();
     m_simplebook_ams_left->Show();
     m_simplebook_ams_right->Show();
+    m_panel_down_road->Show(); // hidden on the H3C (CreateAmsSingleNozzle)
+    m_simplebook_ams_left->SetMinSize(AMS_CANS_WINDOW_SIZE);
+    m_extruder->Show();
     if (m_ams_info.size() > 0){
         m_panel_prv_left->Show();
         m_panel_prv_right->Show();
@@ -758,7 +762,7 @@ void AMSControl::CreateAmsSingleNozzle(const std::string &series_name, const std
 
     //add ams data
     for (auto ams_info = m_ams_info.begin(); ams_info != m_ams_info.end(); ams_info++) {
-        if (ams_info->cans.size() == GENERIC_AMS_SLOT_NUM) {
+        if (ams_info->cans.size() >= GENERIC_AMS_SLOT_NUM /* AMS, and the H3C's nine-slot AMS 3H */) {
             m_item_ids[DEPUTY_EXTRUDER_ID].push_back(ams_info->ams_id);
             AddAmsPreview(*ams_info, ams_info->ams_type);
             AddAms(*ams_info, AMSPanelPos::LEFT_PANEL);
@@ -826,6 +830,16 @@ void AMSControl::CreateAmsSingleNozzle(const std::string &series_name, const std
         m_down_road->UpdateLeft(1, left_init_mode);
         m_down_road->UpdateRight(1, right_init_mode);
     }
+    // H3C: each external input shows in the AMS 3H slot of the hotend it feeds, so no separate Ext panel.
+    // Each slot draws its own line to its rack hotend, so no shared road or single extruder either.
+    const bool h3c = printer_type == "N10" && m_ams_info.size() > 0;
+    if (h3c) m_simplebook_ams_right->Hide();
+    // The AMS 3H panel is nine half-pitch columns wide (AmsItem multi-row); other units keep the usual width.
+    const wxSize book_size = h3c ? wxSize(8 * FromDIP(44) + FromDIP(52), -1) : AMS_CANS_WINDOW_SIZE;
+    m_simplebook_ams_left->SetMinSize(book_size);
+    m_simplebook_ams_left->SetSize(wxSize(book_size.x, m_simplebook_ams_left->GetSize().y));
+    m_panel_down_road->Show(!h3c);
+    m_extruder->Show(!h3c);
     m_current_show_ams_left = m_item_ids[DEPUTY_EXTRUDER_ID].size() > 0 ? m_item_ids[DEPUTY_EXTRUDER_ID][0] : "";
     m_current_show_ams_right = m_item_ids[MAIN_EXTRUDER_ID].size() > 0 ? m_item_ids[MAIN_EXTRUDER_ID][0] : "";
     m_current_ams = "";

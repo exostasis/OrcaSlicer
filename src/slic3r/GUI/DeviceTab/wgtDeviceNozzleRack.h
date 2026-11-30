@@ -83,6 +83,7 @@ public:
 
 public:
     void UpdateToolHeadInfo(const DevNozzle& extruder_nozzle);
+    void SetSingleToolhead(bool single);
     void Rescale();
 
 private:
@@ -90,6 +91,7 @@ private:
 
 private:
     bool m_extruder_nozzle_exist = false;
+    bool m_single_toolhead       = false;
     std::string m_filament_color;
 
     // GUI

@@ -4757,7 +4757,16 @@ void StatusPanel::on_ext_spool_edit(wxCommandEvent &event)
 
         m_filament_setting_dlg->ams_id = ams_id;
         m_filament_setting_dlg->slot_id  = slot_id;
+        // The external input by its id: the H3C has one per hotend (247-255), so vt_slot[0]/[1] is not
+        // necessarily the one clicked. Falls back to main/deputy as before.
         int nozzle_index = ams_id == VIRTUAL_TRAY_MAIN_ID ? 0 : 1;
+        for (size_t i = 0; i < obj->vt_slot.size(); ++i)
+            if (obj->vt_slot[i].id == std::to_string(ams_id)) {
+                nozzle_index = int(i);
+                break;
+            }
+        if (nozzle_index >= int(obj->vt_slot.size()))
+            return;
 
         try {
             std::string sn_number;

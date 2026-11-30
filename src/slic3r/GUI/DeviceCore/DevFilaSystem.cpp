@@ -678,6 +678,65 @@ void DevFilaSystemParser::ParseV1_0(const json& jj, MachineObject* obj, DevFilaS
                         }
                     }
 
+                    // H3C AMS 3H: per-zone humidity, temperature and drying ("zone_info").
+                    if (it->contains("zone_info") && (*it)["zone_info"].is_array()) {
+                        auto str_int = [](const json &j, const char *key, int def) {
+                            if (!j.contains(key)) return def;
+                            const auto &v = j[key];
+                            if (v.is_number()) return v.get<int>();
+                            if (v.is_string()) return atoi(v.get<std::string>().c_str());
+                            return def;
+                        };
+                        std::vector<DevAms::DryZone> zones;
+                        for (const auto &jz : (*it)["zone_info"]) {
+                            DevAms::DryZone z;
+                            z.zone_id          = str_int(jz, "zone_id", -1);
+                            z.can_dry          = str_int(jz, "zone_dry_info", 0) == 1;
+                            z.humidity_level   = str_int(jz, "humidity", -1);
+                            z.humidity_percent = str_int(jz, "humidity_raw", -1);
+                            z.left_dry_time    = str_int(jz, "dry_time", 0);
+                            if (jz.contains("temp") && jz["temp"].is_string())
+                                z.temperature = DevUtil::string_to_float(jz["temp"].get<std::string>());
+                            if (jz.contains("zone_slots") && jz["zone_slots"].is_array())
+                                for (const auto &s : jz["zone_slots"])
+                                    if (s.is_number()) z.slots.push_back(s.get<int>());
+                            if (jz.contains("info") && jz["info"].is_string()) {
+                                const std::string &zinfo = jz["info"].get<std::string>();
+                                z.dry_status     = (DevAms::DryStatus) DevUtil::get_flag_bits(zinfo, 4, 4);
+                                z.dry_sub_status = (DevAms::DrySubStatus) DevUtil::get_flag_bits(zinfo, 22, 2);
+                            }
+                            if (jz.contains("dry_setting")) {
+                                DevAms::DrySettings ds;
+                                DevJsonValParser::ParseVal(jz["dry_setting"], "dry_filament", ds.dry_filament);
+                                DevJsonValParser::ParseVal(jz["dry_setting"], "dry_temperature", ds.dry_temp);
+                                DevJsonValParser::ParseVal(jz["dry_setting"], "dry_duration", ds.dry_hour);
+                                z.dry_settings = ds;
+                            }
+                            zones.push_back(std::move(z));
+                        }
+                        curr_ams->m_zones = std::move(zones);
+
+                        const DevAms::DryZone *main = nullptr, *dryer = nullptr;
+                        for (const auto &z : curr_ams->m_zones) {
+                            if (!z.can_dry && !main) main = &z;
+                            if (z.can_dry && !dryer) dryer = &z;
+                        }
+                        if (!main && !curr_ams->m_zones.empty()) main = &curr_ams->m_zones.front();
+                        if (main) {
+                            curr_ams->m_humidity_percent    = main->humidity_percent;
+                            curr_ams->m_current_temperature = main->temperature;
+                            if (main->humidity_level > 0) curr_ams->m_humidity_level = main->humidity_level;
+                        }
+                        if (dryer) {
+                            curr_ams->m_left_dry_time = dryer->left_dry_time;
+                            if (obj->is_support_remote_dry) {
+                                curr_ams->m_dry_status     = dryer->dry_status;
+                                curr_ams->m_dry_sub_status = dryer->dry_sub_status;
+                                curr_ams->m_dry_settings   = dryer->dry_settings;
+                            }
+                        }
+                    }
+
                     if (it->contains("tray"))
                     {
                         std::set<std::string> tray_id_set;

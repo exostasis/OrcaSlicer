@@ -82,6 +82,18 @@ static std::string get_humidity_level_img_path(int humidity_percent)
 
 }
 
+// H3C AMS 3H: only the heated zone's slots are dried; true for every slot of a single-zone unit.
+static bool tray_in_dry_zone(const DevAms *ams, const std::string &tray_id)
+{
+    const auto zone_id = ams ? ams->GetDryZoneId() : std::nullopt;
+    if (!zone_id) return true;
+    const int slot = atoi(tray_id.c_str());
+    for (const auto &z : ams->GetZones())
+        if (z.zone_id == *zone_id)
+            return std::find(z.slots.begin(), z.slots.end(), slot) != z.slots.end();
+    return true;
+}
+
 static std::string get_dry_status_img_path(DevAmsType type, DevAms::DryStatus status, DevAms::DrySubStatus sub_status)
 {
     std::string img_name = "dev_ams_dry_ctr_";
@@ -90,6 +102,7 @@ static std::string get_dry_status_img_path(DevAmsType type, DevAms::DryStatus st
             img_name += "n3s";
             break;
         case DevAmsType::N3F:
+        case DevAmsType::ZMULTI_A: // Orca: no AMS 3H artwork yet; the AMS 2 Pro's states read the same
             img_name += "n3f";
             break;
         default:
@@ -561,7 +574,8 @@ wxBoxSizer* AMSDryCtrWin::create_normal_state_panel(wxPanel* parent)
             return;
         }
 
-        fila_system->CtrlAmsStopDrying(std::stoi(m_ams_info.m_ams_id));
+        DevAms *stop_ams = fila_system->GetAmsById(m_ams_info.m_ams_id);
+        fila_system->CtrlAmsStopDrying(std::stoi(m_ams_info.m_ams_id), stop_ams ? stop_ams->GetDryZoneId() : std::nullopt);
         // Temporarily show stopping state, then restore after 2 seconds
         if (m_stop_button) {
             m_stop_button->SetLabel(_L("Stopping"));
@@ -853,8 +867,10 @@ void AMSDryCtrWin::start_sending_drying_command()
         cooling_temp = static_cast<int>(preset.value().filament_dev_drying_softening_temperature);
     }
 
+    DevAms *start_ams = fila_system->GetAmsById(m_ams_info.m_ams_id);
     fila_system->CtrlAmsStartDryingHour(std::stoi(m_ams_info.m_ams_id), m_tray_ids[tray_index].filament_type,
-        temperature, time, m_rotate_spool_toggle->GetValue(), cooling_temp, false);
+        temperature, time, m_rotate_spool_toggle->GetValue(), cooling_temp, false,
+        start_ams ? start_ams->GetDryZoneId() : std::nullopt);
 
     m_dry_setting.m_filament_names[m_ams_info.m_ams_id] = m_tray_ids[tray_index].filament_name;
     m_dry_setting.m_filament_type[m_ams_info.m_ams_id] = m_tray_ids[tray_index].filament_type;
@@ -1223,7 +1239,8 @@ void AMSDryCtrWin::update_normal_description(DevAms* dev_ams)
     struct AmsTempLimit { DevAmsType type; int min_temp; int max_temp; const char* name; };
     static const AmsTempLimit ams_limits[] = {
         { DevAmsType::N3F, 45, 65, "AMS2" },
-        { DevAmsType::N3S, 45, 85, "AMS-S" }
+        { DevAmsType::N3S, 45, 85, "AMS-S" },
+        { DevAmsType::ZMULTI_A, 45, 85, "AMS 3H" }
     };
 
     for (const auto& lim : ams_limits) {
@@ -1252,6 +1269,7 @@ void AMSDryCtrWin::update_normal_description(DevAms* dev_ams)
         // empty AMS only needs to respect the device hardware temperature limit.
         bool has_filament_inserted = false;
         for (const auto& tray_pair : dev_ams->GetTrays()) {
+            if (!tray_in_dry_zone(dev_ams, tray_pair.first)) continue;
             if (tray_pair.second && tray_pair.second->is_exists) {
                 has_filament_inserted = true;
                 break;
@@ -1478,7 +1496,7 @@ int AMSDryCtrWin::update_ams_change(DevAms* dev_ams)
     m_ams_info.m_ams_id = dev_ams->GetAmsId();
     if (dev_ams->GetAmsType() == DevAmsType::N3F) {
         m_temperature_input->SetHint("45-65" + wxString::FromUTF8(u8"\u2103" /* °C */));
-    } else if (dev_ams->GetAmsType() == DevAmsType::N3S) {
+    } else if (dev_ams->GetAmsType() == DevAmsType::N3S || dev_ams->GetAmsType() == DevAmsType::ZMULTI_A) {
         m_temperature_input->SetHint("45-85" + wxString::FromUTF8(u8"\u2103" /* °C */));
     }
 
@@ -1550,7 +1568,7 @@ void AMSDryCtrWin::update_filament_guide_info(DevAms* dev_ams)
 
     int slot_count = 0, empty_count = 0;
     for (auto& tray_pair : dev_ams->GetTrays()) {
-        if (!tray_pair.second) {
+        if (!tray_pair.second || !tray_in_dry_zone(dev_ams, tray_pair.first)) {
             continue;
         }
         ++slot_count;
@@ -1728,6 +1746,7 @@ int AMSDryCtrWin::update_filament_list(DevAms* dev_ams, MachineObject* obj)
     const auto fallback_preset = DevUtilBackend::GetFilamentDryingPreset(default_filament_id);
     for (const auto& tray_pair : dev_ams->GetTrays()) {
         if (!tray_pair.second || !tray_pair.second->is_tray_info_ready()) continue;
+        if (!tray_in_dry_zone(dev_ams, tray_pair.first)) continue;
         has_ready = true;
         wxString filament_type = tray_pair.second->get_display_filament_type();
         Slic3r::DevFilamentDryingPreset preset;

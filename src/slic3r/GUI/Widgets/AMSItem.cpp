@@ -27,6 +27,7 @@
 #include <cstdlib>
 #include "slic3r/GUI/DeviceCore/DevConfigUtil.h"
 #include "slic3r/GUI/DeviceManager.hpp"
+#include "slic3r/GUI/DeviceCore/DevNozzleSystem.h"
 #include <vector>
 #include "libslic3r/libslic3r.h"
 #include <cmath>
@@ -78,6 +79,10 @@ namespace Slic3r { namespace GUI {
 //#define AMS_SINGLE_CAN_SIZE wxSize(FromDIP(78), 144)
 #define AMS_CANS_WINDOW_SIZE wxSize(FromDIP(264), FromDIP(174))
 #define AMS_SINGLE_CAN_SIZE wxSize(FromDIP(78), FromDIP(174))
+// H3C AMS 3H: nine slots on a half-slot pitch (slot i at i * PITCH), two staggered rows, hotends below.
+#define AMS_MULTI_ROW_PITCH FromDIP(44)
+#define AMS_MULTI_ROW_CANS_WINDOW_SIZE wxSize(8 * AMS_MULTI_ROW_PITCH + FromDIP(52), FromDIP(344))
+#define AMS_MULTI_ROW_HOTEND_AREA FromDIP(78)
 bool AMSinfo::parse_ams_info(MachineObject *obj, DevAms *ams, bool remain_flag, bool humidity_flag)
 {
     if (!ams) return false;
@@ -95,6 +100,61 @@ bool AMSinfo::parse_ams_info(MachineObject *obj, DevAms *ams, bool remain_flag, 
     this->current_temperature = ams->GetCurrentTemperature();
     this->ams_type = ams->GetAmsType() == DevAmsType::ZMULTI_A || ams->GetAmsType() == DevAmsType::ZMULTI_B
                          ? AMSModel::GENERIC_AMS : AMSModel(ams->GetAmsType());
+    this->humidity_percent_only = (ams->GetAmsType() == DevAmsType::ZMULTI_A || ams->GetAmsType() == DevAmsType::ZMULTI_B) &&
+                                  this->humidity_raw >= 0;
+    this->dryer_text.clear();
+    this->main_zone_text.clear();
+    this->heated_slots.clear();
+    this->heated_humidity    = -1;
+    this->heated_temperature = INVALID_AMS_TEMPERATURE;
+    this->heated_drying      = false;
+    // "1-5, 7, 9" from 0-based slots.
+    auto slot_list = [](std::vector<int> slots) {
+        std::sort(slots.begin(), slots.end());
+        wxString out;
+        for (size_t i = 0; i < slots.size();) {
+            size_t j = i;
+            while (j + 1 < slots.size() && slots[j + 1] == slots[j] + 1) ++j;
+            if (!out.empty()) out += ", ";
+            out += j > i + 1 ? wxString::Format("%d-%d", slots[i] + 1, slots[j] + 1)
+                             : wxString::Format("%d", slots[i] + 1);
+            if (j == i + 1) out += wxString::Format(", %d", slots[j] + 1);
+            i = j + 1;
+        }
+        return out;
+    };
+    bool main_zone_done = false;
+    for (const auto &zone : ams->GetZones()) {
+        if (!zone.can_dry) {
+            // The badge shows the first unheated zone (see DevFilaSystem); name its slots.
+            if (!main_zone_done) this->main_zone_text = wxString::Format(_L("Slots %s"), slot_list(zone.slots));
+            main_zone_done = true;
+            continue;
+        }
+        if (!this->dryer_text.empty()) continue;
+        wxString state = _L("Idle");
+        if (zone.dry_status && *zone.dry_status != DevAms::DryStatus::Off) {
+            if (*zone.dry_status == DevAms::DryStatus::Drying) {
+                state = _L("Drying");
+                if (zone.dry_settings && zone.dry_settings->dry_temp > 0)
+                    state += wxString::Format(_L(" to %d"), zone.dry_settings->dry_temp) + wxString::FromUTF8("\u2103");
+                if (zone.left_dry_time > 0)
+                    state += wxString::Format(" %dh%02dm", zone.left_dry_time / 60, zone.left_dry_time % 60);
+            } else if (*zone.dry_status == DevAms::DryStatus::Cooling)
+                state = _L("Cooling");
+            else if (*zone.dry_status == DevAms::DryStatus::Error)
+                state = _L("Error");
+        }
+        this->heated_slots       = zone.slots;
+        this->heated_humidity    = zone.humidity_percent;
+        this->heated_temperature = zone.temperature;
+        this->heated_drying      = zone.dry_status && *zone.dry_status == DevAms::DryStatus::Drying;
+        this->dryer_text = wxString::Format(_L("Heated slots %s:"), slot_list(zone.slots));
+        if (zone.humidity_percent >= 0) this->dryer_text += wxString::Format(" %d%%", zone.humidity_percent);
+        if (zone.temperature != INVALID_AMS_TEMPERATURE)
+            this->dryer_text += wxString::Format(" %.0f", zone.temperature) + wxString::FromUTF8("\u2103");
+        this->dryer_text += " \u00b7 " + state;
+    }
 
     nozzle_id = ams->GetExtruderId();
     switch_pos = ams->GetSwitcherPos(); // Orca: carry the switch inlet for inlet-aware panel placement
@@ -161,6 +221,77 @@ bool AMSinfo::parse_ams_info(MachineObject *obj, DevAms *ams, bool remain_flag, 
             info.material_state = AMSCanType::AMS_CAN_TYPE_EMPTY;
         }
         cans.push_back(info);
+    }
+
+    // H3C AMS 3H: slot i feeds rack hotend i directly. Label each slot with that hotend.
+    if (ams->GetAmsType() == DevAmsType::ZMULTI_A || ams->GetAmsType() == DevAmsType::ZMULTI_B) {
+        const DevNozzleSystem *nozzles = obj ? obj->GetNozzleSystem() : nullptr;
+        if (nozzles && nozzles->GetNozzleRack()) {
+            const auto &rack = nozzles->GetRackNozzles();
+            // A hotend on the toolhead is missing from the rack report; with one free slot it is that slot's.
+            std::optional<DevNozzle> toolhead;
+            const DevNozzle th = nozzles->GetExtNozzle(MAIN_EXTRUDER_ID);
+            int missing = 0, missing_pos = -1;
+            for (int i = 0; i < int(cans.size()); ++i) {
+                auto it = rack.find(i);
+                if (it == rack.end() || it->second.IsEmpty()) { ++missing; missing_pos = i; }
+            }
+            if (missing == 1 && !th.IsEmpty())
+                toolhead = th;
+
+            auto short_flow = [](NozzleFlowType t) -> wxString {
+                switch (t) {
+                case NozzleFlowType::S_FLOW: return "Std";
+                case NozzleFlowType::H_FLOW: return "HF";
+                case NozzleFlowType::U_FLOW: return "TPU HF";
+                case NozzleFlowType::T_FLOW: return "TPU285";
+                case NozzleFlowType::E_FLOW: return "E3D HF";
+                default: return "";
+                }
+            };
+            for (int i = 0; i < int(cans.size()); ++i) {
+                const DevNozzle *n = nullptr;
+                auto it = rack.find(i);
+                if (it != rack.end() && !it->second.IsEmpty())
+                    n = &it->second;
+                else if (toolhead && i == missing_pos)
+                    n = &*toolhead;
+                cans[i].hotend_on_toolhead = toolhead && i == missing_pos;
+                if (n && n->GetNozzleDiameter() > 0.f)
+                    cans[i].hotend_text = wxString::Format("%.1f\n%s", n->GetNozzleDiameter(), short_flow(n->GetNozzleFlowType()));
+                else
+                    cans[i].hotend_text = "-";
+                // Its external input (255 - slot) holds a spool and feeds the hotend instead of this slot.
+                const std::string vt_id = std::to_string(VIRTUAL_TRAY_MAIN_ID - i);
+                bool ext_loaded = false;
+                for (const auto &vt : obj->vt_slot)
+                    if (vt.id == vt_id && vt.is_tray_info_ready())
+                        ext_loaded = true;
+                // While its hotend is on the toolhead the rack omits it, so an empty slot with a loaded
+                // external input counts as fed from that input too.
+                cans[i].hotend_uses_ext = ext_loaded && (obj->is_external_input_in_use(VIRTUAL_TRAY_MAIN_ID - i) ||
+                                                         cans[i].material_state == AMSCanType::AMS_CAN_TYPE_EMPTY);
+                // As BambuStudio: the slot shows the external spool that feeds its hotend, and acts on
+                // that input (edit, load, unload). Several inputs can be in use at once on the H3C.
+                if (cans[i].hotend_uses_ext) {
+                    for (const auto &vt : obj->vt_slot)
+                        if (vt.id == vt_id) {
+                            AMSinfo ext;
+                            ext.parse_ext_info(obj, vt);
+                            if (!ext.cans.empty()) {
+                                Caninfo shown        = ext.cans.front();
+                                shown.can_id         = cans[i].can_id;
+                                shown.hotend_text    = cans[i].hotend_text;
+                                shown.hotend_uses_ext = true;
+                                shown.hotend_on_toolhead = cans[i].hotend_on_toolhead;
+                                shown.ext_tray_id    = vt_id;
+                                shown.ext_is_bbl     = DevFilaSystem::IsBBL_Filament(vt.tag_uid);
+                                cans[i]              = shown;
+                            }
+                        }
+                }
+            }
+        }
     }
     return true;
 }
@@ -229,16 +360,35 @@ Caninfo AMSinfo::get_caninfo(const std::string& can_id, bool& found) const
     return Caninfo();
 };
 
+bool AMSinfo::is_heated_slot(const std::string &can_id) const
+{
+    if (can_id.empty() || !std::isdigit((unsigned char) can_id[0])) return false;
+    return std::find(heated_slots.begin(), heated_slots.end(), std::atoi(can_id.c_str())) != heated_slots.end();
+}
+
+// The heated-zone pill: the zone's own humidity, temperature and drying state.
+static AMSinfo heated_pill_info(const AMSinfo &info)
+{
+    AMSinfo h            = info;
+    h.heated_zone        = true;
+    h.humidity_raw       = info.heated_humidity;
+    h.current_temperature = info.heated_temperature;
+    h.left_dray_time     = info.heated_drying ? std::max(1, info.left_dray_time) : 0;
+    return h;
+}
+
+static wxColour heated_tint() { return wxGetApp().dark_mode() ? wxColour(77, 56, 33) : wxColour(255, 240, 220); }
+
 int AMSinfo::get_humidity_display_idx() const
 {
-    if (ams_type == AMSModel::GENERIC_AMS)
+    if (ams_type == AMSModel::GENERIC_AMS && !humidity_percent_only)
     {
         if (ams_humidity > 0 && ams_humidity < 6)
         {
             return ams_humidity;
         }
     }
-    else if (ams_type == AMSModel::N3F_AMS || ams_type == AMSModel::N3S_AMS)
+    else if (ams_type == AMSModel::N3F_AMS || ams_type == AMSModel::N3S_AMS || humidity_percent_only)
     {
         if (humidity_raw < 20)
         {
@@ -526,7 +676,9 @@ void AMSrefresh::UpdateInfo(std::string ams_id, Caninfo info)
         auto aid = atoi(m_ams_id.c_str());
         auto tid = atoi(m_can_id.c_str());
         auto tray_id = aid * 4 + tid;
-        m_refresh_id = wxGetApp().transition_tridid(tray_id);
+        // H3C AMS 3H slots (they carry a hotend) are numbered 1-9, as BambuStudio shows them;
+        // the four-per-unit tray formula would name them as AMS HT units.
+        m_refresh_id = !info.hotend_text.empty() ? wxString::Format("%d", tid + 1) : wxGetApp().transition_tridid(tray_id);
     }
 
     Refresh();
@@ -1438,9 +1590,9 @@ void AMSLib::render_lite_lib(wxDC& dc)
         // edit icon
         if (m_info.material_state != AMSCanType::AMS_CAN_TYPE_EMPTY && m_info.material_state != AMSCanType::AMS_CAN_TYPE_NONE)
         {
-            if (m_info.material_state == AMSCanType::AMS_CAN_TYPE_THIRDBRAND || m_info.material_state == AMSCanType::AMS_CAN_TYPE_VIRTUAL)
+            if (m_info.material_state == AMSCanType::AMS_CAN_TYPE_THIRDBRAND || (m_info.material_state == AMSCanType::AMS_CAN_TYPE_VIRTUAL && !m_info.ext_is_bbl))
                 dc.DrawBitmap(temp_bitmap_third.bmp(), (size.x - temp_bitmap_third.GetBmpSize().x) / 2 + FromDIP(2), (size.y - FromDIP(18) - temp_bitmap_third.GetBmpSize().y));
-            if (m_info.material_state == AMSCanType::AMS_CAN_TYPE_BRAND)
+            if (m_info.material_state == AMSCanType::AMS_CAN_TYPE_BRAND || (m_info.material_state == AMSCanType::AMS_CAN_TYPE_VIRTUAL && m_info.ext_is_bbl)) // NFC-read external spool: view only
                 dc.DrawBitmap(temp_bitmap_brand.bmp(), (size.x - temp_bitmap_brand.GetBmpSize().x) / 2 + FromDIP(2), (size.y - FromDIP(18) - temp_bitmap_brand.GetBmpSize().y));
         }
     }
@@ -1538,9 +1690,9 @@ void AMSLib::render_generic_lib(wxDC &dc)
         if (!m_disable_mode) {
             // edit icon
             if (m_info.material_state != AMSCanType::AMS_CAN_TYPE_EMPTY && m_info.material_state != AMSCanType::AMS_CAN_TYPE_NONE) {
-                if (m_info.material_state == AMSCanType::AMS_CAN_TYPE_THIRDBRAND || m_info.material_state == AMSCanType::AMS_CAN_TYPE_VIRTUAL)
+                if (m_info.material_state == AMSCanType::AMS_CAN_TYPE_THIRDBRAND || (m_info.material_state == AMSCanType::AMS_CAN_TYPE_VIRTUAL && !m_info.ext_is_bbl))
                     dc.DrawBitmap(temp_bitmap_third.bmp(), (size.x - temp_bitmap_third.GetBmpSize().x) / 2, (size.y - FromDIP(10) - temp_bitmap_third.GetBmpSize().y));
-                if (m_info.material_state == AMSCanType::AMS_CAN_TYPE_BRAND)
+                if (m_info.material_state == AMSCanType::AMS_CAN_TYPE_BRAND || (m_info.material_state == AMSCanType::AMS_CAN_TYPE_VIRTUAL && m_info.ext_is_bbl)) // NFC-read external spool: view only
                     dc.DrawBitmap(temp_bitmap_brand.bmp(), (size.x - temp_bitmap_brand.GetBmpSize().x) / 2, (size.y - FromDIP(10) - temp_bitmap_brand.GetBmpSize().y));
             }
         }
@@ -1719,9 +1871,9 @@ void AMSLib::render_generic_lib(wxDC &dc)
         // edit icon
         if (m_info.material_state != AMSCanType::AMS_CAN_TYPE_EMPTY && m_info.material_state != AMSCanType::AMS_CAN_TYPE_NONE)
         {
-            if (m_info.material_state == AMSCanType::AMS_CAN_TYPE_THIRDBRAND || m_info.material_state == AMSCanType::AMS_CAN_TYPE_VIRTUAL)
+            if (m_info.material_state == AMSCanType::AMS_CAN_TYPE_THIRDBRAND || (m_info.material_state == AMSCanType::AMS_CAN_TYPE_VIRTUAL && !m_info.ext_is_bbl))
                 dc.DrawBitmap(temp_bitmap_third.bmp(), (size.x - temp_bitmap_third.GetBmpSize().x) / 2, (size.y - FromDIP(10) - temp_bitmap_third.GetBmpSize().y));
-            if (m_info.material_state == AMSCanType::AMS_CAN_TYPE_BRAND)
+            if (m_info.material_state == AMSCanType::AMS_CAN_TYPE_BRAND || (m_info.material_state == AMSCanType::AMS_CAN_TYPE_VIRTUAL && m_info.ext_is_bbl)) // NFC-read external spool: view only
                 dc.DrawBitmap(temp_bitmap_brand.bmp(), (size.x - temp_bitmap_brand.GetBmpSize().x) / 2, (size.y - FromDIP(10) - temp_bitmap_brand.GetBmpSize().y));
         }
     }
@@ -1745,6 +1897,10 @@ void AMSLib::UpdateInfo(Caninfo info, std::string ams_idx, bool refresh)
     m_info = info;
     m_ams_id = ams_idx;
     m_slot_id = info.can_id;
+    if (!info.ext_tray_id.empty()) { // H3C slot showing its hotend's external spool
+        m_ams_id  = info.ext_tray_id;
+        m_slot_id = "0";
+    }
     if (refresh) Refresh();
 }
 
@@ -2887,6 +3043,7 @@ AMSHumidity::AMSHumidity(wxWindow* parent, wxWindowID id, AMSinfo info, const wx
 
     ams_sun_img = ScalableBitmap(this, "ams_drying", 20);
     ams_drying_img = ScalableBitmap(this, "ams_is_drying", 20);
+    ams_heating_img = ScalableBitmap(this, "ams_is_heating", 20);
 
     Bind(wxEVT_PAINT, &AMSHumidity::paintEvent, this);
     //wxWindow::SetBackgroundColour(AMS_CONTROL_DEF_HUMIDITY_BK_COLOUR);
@@ -2909,6 +3066,7 @@ AMSHumidity::AMSHumidity(wxWindow* parent, wxWindowID id, AMSinfo info, const wx
                 info->humidity_percent  = m_amsinfo.humidity_raw;
                 info->left_dry_time     = m_amsinfo.left_dray_time;
                 info->current_temperature = m_amsinfo.current_temperature;
+                info->humidity_percent_only = m_amsinfo.humidity_percent_only;
                 show_event.SetClientData(info);
                 wxPostEvent(GetParent()->GetParent(), show_event);
             }
@@ -2937,10 +3095,11 @@ void AMSHumidity::UpdateInfo(AMSinfo amsinfo)
 void AMSHumidity::update_size()
 {
     wxSize size;
-    if (m_amsinfo.ams_type == AMSModel::GENERIC_AMS) {
+    if (m_amsinfo.ams_type == AMSModel::GENERIC_AMS && !m_amsinfo.humidity_percent_only) {
         size = AMS_HUMIDITY_NO_PERCENT_SIZE;
     } else {
         size = AMS_HUMIDITY_SIZE;
+        if (m_amsinfo.humidity_percent_only) size.x += FromDIP(40); // room for the temperature
     }
 
     if (!m_amsinfo.support_drying()) { size.x -= AMS_HUMIDITY_DRY_WIDTH; }
@@ -2991,10 +3150,15 @@ void AMSHumidity::doRender(wxDC& dc)
         //background
         dc.SetPen(wxPen(*wxTRANSPARENT_PEN));
         dc.SetBrush(wxBrush(StateColor::darkModeColorFor(AMS_CONTROL_DEF_BLOCK_BK_COLOUR)));
+        if (m_amsinfo.heated_zone) {
+            // the heated zone, matching its tinted slots; red while it heats
+            dc.SetPen(wxPen(m_amsinfo.left_dray_time > 0 ? wxColour(229, 57, 53) : wxColour(255, 167, 38), 1));
+            dc.SetBrush(wxBrush(heated_tint()));
+        }
         dc.DrawRoundedRectangle(0, 0, (size.x), (size.y), (size.y / 2));
 
         wxPoint pot;
-        if (m_amsinfo.ams_type == AMSModel::GENERIC_AMS) /*image with stage*/
+        if (m_amsinfo.ams_type == AMSModel::GENERIC_AMS && !m_amsinfo.humidity_percent_only) /*image with stage*/
         {
             ScalableBitmap hum_img;
             if (!wxGetApp().dark_mode()) {
@@ -3041,6 +3205,18 @@ void AMSHumidity::doRender(wxDC& dc)
             dc.DrawText(_L("%"), pot);
 
             pot.x += tsize2.x;
+
+            // H3C AMS 3H: the unit's temperature after the humidity, as BambuStudio shows it.
+            if (m_amsinfo.humidity_percent_only && m_amsinfo.current_temperature != INVALID_AMS_TEMPERATURE) {
+                wxString temp = wxString::Format("%d", int(std::round(m_amsinfo.current_temperature))) + wxString::FromUTF8("\u2103");
+                dc.SetFont(Label::Body_12);
+                WxFontUtils::get_suitable_font_size(0.55 * size.GetHeight(), dc);
+                auto tsize3 = dc.GetMultiLineTextExtent(temp);
+                pot.x += FromDIP(6);
+                pot.y = (size.y - tsize3.y) / 2;
+                dc.DrawText(temp, pot);
+                pot.x += tsize3.x;
+            }
         }
 
         if (m_amsinfo.support_drying())
@@ -3056,8 +3232,9 @@ void AMSHumidity::doRender(wxDC& dc)
             dc.SetPen(wxPen(*wxTRANSPARENT_PEN));
             pot.x += ((size.GetWidth() - pot.x) - ams_drying_img.GetBmpWidth()) / 2;// spacing
             if (m_amsinfo.left_dray_time > 0) {
-                pot.y = (size.y - ams_drying_img.GetBmpHeight()) / 2;
-                dc.DrawBitmap(ams_drying_img.bmp(), pot);
+                const ScalableBitmap &img = m_amsinfo.heated_zone ? ams_heating_img : ams_drying_img;
+                pot.y = (size.y - img.GetBmpHeight()) / 2;
+                dc.DrawBitmap(img.bmp(), pot);
             } else {
                 pot.y = (size.y - ams_sun_img.GetBmpHeight()) / 2;
                 dc.DrawBitmap(ams_sun_img.bmp(), pot);
@@ -3076,6 +3253,7 @@ void AMSHumidity::msw_rescale() {
     for (auto &img : ams_humidity_no_num_dark_imgs) { img.msw_rescale(); }
     ams_sun_img.msw_rescale();
     ams_drying_img.msw_rescale();
+    ams_heating_img.msw_rescale();
 
     Layout();
     Refresh();
@@ -3093,8 +3271,15 @@ AmsItem::AmsItem(wxWindow *parent,AMSinfo info,  AMSModel model, AMSPanelPos pos
     m_ams_model = model;
     m_info      = info;
     m_panel_pos = pos;
+    m_multi_row = m_ams_model == AMSModel::GENERIC_AMS && m_info.cans.size() > GENERIC_AMS_SLOT_NUM;
 
-    if (m_ams_model == AMSModel::GENERIC_AMS){
+    if (m_multi_row) {
+        wxWindow::Create(parent, wxID_ANY, wxDefaultPosition, AMS_MULTI_ROW_CANS_WINDOW_SIZE);
+        SetSize(AMS_MULTI_ROW_CANS_WINDOW_SIZE);
+        SetMinSize(AMS_MULTI_ROW_CANS_WINDOW_SIZE);
+        SetMaxSize(AMS_MULTI_ROW_CANS_WINDOW_SIZE);
+    }
+    else if (m_ams_model == AMSModel::GENERIC_AMS){
         wxWindow::Create(parent, wxID_ANY, wxDefaultPosition, AMS_CANS_WINDOW_SIZE);
         SetSize(AMS_CANS_WINDOW_SIZE);
         SetMinSize(AMS_CANS_WINDOW_SIZE);
@@ -3120,8 +3305,39 @@ AmsItem::~AmsItem()
 void AmsItem::create(wxWindow *parent)
 {
     Freeze();
+    if (m_multi_row) {
+        // Two rows, humidity on top, no shared road: each slot feeds its own hotend.
+        sizer_item = new wxBoxSizer(wxVERTICAL);
+        m_humidity = new AMSHumidity(this, wxID_ANY, m_info);
+        // Two pills: the unheated zone, and the heated zone tinted like its slots.
+        auto *hum_row = new wxBoxSizer(wxHORIZONTAL);
+        hum_row->Add(m_humidity, 0, wxALIGN_CENTER_VERTICAL, 0);
+        m_humidity->SetToolTip(m_info.main_zone_text);
+        m_heated_humidity = new AMSHumidity(this, wxID_ANY, heated_pill_info(m_info));
+        m_heated_humidity->SetToolTip(m_info.dryer_text);
+        m_heated_humidity->Show(!m_info.heated_slots.empty());
+        hum_row->Add(m_heated_humidity, 0, wxALIGN_CENTER_VERTICAL | wxLEFT, FromDIP(8));
+        sizer_item->Add(hum_row, 0, wxALIGN_CENTER_HORIZONTAL, 0);
+        // Staggered like the unit and BambuStudio: slots 2 4 6 8 on top, 1 3 5 7 9 below.
+        auto *row1 = new wxBoxSizer(wxHORIZONTAL);
+        auto *row2 = new wxBoxSizer(wxHORIZONTAL);
+        m_hotend_img       = ScalableBitmap(this, "dev_rack_nozzle_normal", 30);
+        m_hotend_empty_img = ScalableBitmap(this, "dev_rack_nozzle_empty", 30);
+        for (const auto &can : m_info.cans) {
+            wxBoxSizer *row = (m_can_count % 2) ? row1 : row2;
+            if (!row->IsEmpty()) row->AddSpacer(2 * AMS_MULTI_ROW_PITCH - FromDIP(52)); // a top-row line runs in the gap
+            AddCan(can, m_can_count, m_info.cans.size(), row);
+            m_can_count++;
+        }
+        sizer_can = row1;
+        sizer_item->Add(row1, 0, wxALIGN_CENTER_HORIZONTAL | wxTOP, FromDIP(6));
+        sizer_item->Add(row2, 0, wxALIGN_CENTER_HORIZONTAL | wxTOP, FromDIP(8));
+        sizer_item->AddSpacer(AMS_MULTI_ROW_HOTEND_AREA); // drawn by RenderHotends
+        SetSizer(sizer_item);
+        ApplyHeatedTint();
+    }
     //if (m_ams_model == AMSModel::GENERIC_AMS)
-    if (m_ams_model != AMSModel::AMS_LITE) {
+    else if (m_ams_model != AMSModel::AMS_LITE) {
         sizer_can = new wxBoxSizer(wxHORIZONTAL);
         sizer_item = new wxBoxSizer(wxVERTICAL);
         auto it = m_info.cans.begin();
@@ -3227,8 +3443,8 @@ void AmsItem::AddCan(Caninfo caninfo, int canindex, int maxcan, wxBoxSizer* size
             });
 
         m_panel_lib->m_ams_model = m_ams_model;
-        m_panel_lib->m_ams_id = m_info.ams_id;
-        m_panel_lib->m_slot_id = caninfo.can_id;
+        m_panel_lib->m_ams_id = caninfo.ext_tray_id.empty() ? m_info.ams_id : caninfo.ext_tray_id;
+        m_panel_lib->m_slot_id = caninfo.ext_tray_id.empty() ? caninfo.can_id : std::string("0");
         m_panel_lib->m_info.can_id = caninfo.can_id;
         m_panel_lib->m_can_index = canindex;
     }
@@ -3239,7 +3455,20 @@ void AmsItem::AddCan(Caninfo caninfo, int canindex, int maxcan, wxBoxSizer* size
 
     //auto m_panel_road = new AMSRoad(amscan, wxID_ANY, caninfo, canindex, maxcan, wxDefaultPosition, AMS_CAN_ROAD_SIZE);
 
-    if (m_ams_model != AMSModel::AMS_LITE && m_ams_model != AMSModel::EXT_AMS) {
+    if (m_multi_row) {
+        // Slot number, with an "Ext" tag beside it when the slot shows its hotend's external spool.
+        auto *head = new wxBoxSizer(wxHORIZONTAL);
+        head->Add(m_panel_refresh, 0, wxALIGN_CENTER_VERTICAL, 0);
+        auto *ext_tag = new wxStaticText(amscan, wxID_ANY, _L("Ext"));
+        ext_tag->SetFont(Label::Body_10);
+        ext_tag->SetForegroundColour(wxColour("#009688"));
+        ext_tag->Show(!caninfo.ext_tray_id.empty());
+        head->Add(ext_tag, 0, wxALIGN_CENTER_VERTICAL | wxLEFT, FromDIP(1));
+        m_ext_tags[caninfo.can_id] = ext_tag;
+        m_sizer_ams->Add(head, 0, wxALIGN_CENTER_HORIZONTAL | wxDOWN, FromDIP(4));
+        m_sizer_ams->Add(m_panel_lib, 0, wxALIGN_CENTER_HORIZONTAL, 0);
+    }
+    else if (m_ams_model != AMSModel::AMS_LITE && m_ams_model != AMSModel::EXT_AMS) {
         m_sizer_ams->Add(0, 0, 0, wxALIGN_CENTER_HORIZONTAL, 0);
         m_sizer_ams->Add(m_panel_refresh, 0, wxALIGN_CENTER_HORIZONTAL | wxDOWN, FromDIP(4));
         m_sizer_ams->Add(m_panel_lib, 0, wxALIGN_CENTER_HORIZONTAL, 0);
@@ -3259,7 +3488,10 @@ void AmsItem::AddCan(Caninfo caninfo, int canindex, int maxcan, wxBoxSizer* size
     amscan->Layout();
     amscan->Fit();
 
-    sizer->Add(amscan, 0, wxUP | wxLEFT | wxRIGHT, FromDIP(5));
+    if (m_multi_row) {
+        sizer->Add(amscan, 0, 0, 0); // its hotend and line are drawn below by RenderHotends
+    } else
+        sizer->Add(amscan, 0, wxUP | wxLEFT | wxRIGHT, FromDIP(5));
 
     m_can_lib_list[caninfo.can_id] = m_panel_lib;
     //m_can_road_list[caninfo.can_id] = m_panel_road;
@@ -3383,7 +3615,27 @@ void AmsItem::UpdateInfo(AMSinfo info)
         m_panel_road->UpdateInfo(m_info);
     }
 
+    if (m_heated_humidity) {
+        m_humidity->SetToolTip(m_info.main_zone_text);
+        m_heated_humidity->SetToolTip(m_info.dryer_text);
+        m_heated_humidity->UpdateInfo(heated_pill_info(m_info));
+        if (m_heated_humidity->IsShown() != !m_info.heated_slots.empty()) {
+            m_heated_humidity->Show(!m_info.heated_slots.empty());
+            Layout();
+        }
+        ApplyHeatedTint();
+    }
+
+    for (const auto &can : m_info.cans) {
+        auto tag = m_ext_tags.find(can.can_id);
+        if (tag != m_ext_tags.end() && tag->second->IsShown() != !can.ext_tray_id.empty()) {
+            tag->second->Show(!can.ext_tray_id.empty());
+            tag->second->GetParent()->Layout();
+        }
+    }
+
     Layout();
+    if (m_multi_row) Refresh(); // lines and hotends follow the slots
 }
 
 void AmsItem::SetDefSelectCan()
@@ -3573,6 +3825,83 @@ std::string AmsItem::GetCurrentCan()
     return wxString::Format("%d", m_canlib_selection).ToStdString();
 }
 
+// Tint the heated zone's slots (their whole column) like the heated-zone pill.
+void AmsItem::ApplyHeatedTint()
+{
+    std::function<void(wxWindow *, const wxColour &)> paint = [&](wxWindow *w, const wxColour &c) {
+        if (w->GetBackgroundColour() != c) {
+            w->SetBackgroundColour(c);
+            w->Refresh();
+        }
+        for (wxWindow *child : w->GetChildren()) paint(child, c);
+    };
+    for (const auto &it : m_can_lib_list) {
+        const wxColour c = m_info.is_heated_slot(it.first) ? heated_tint() : StateColor::darkModeColorFor(AMS_CONTROL_DEF_LIB_BK_COLOUR);
+        if (it.second && it.second->GetParent()) paint(it.second->GetParent(), c);
+        auto lbl = m_hotend_labels.find(it.first);
+        if (lbl != m_hotend_labels.end()) paint(lbl->second, c);
+    }
+    Refresh();
+}
+
+// As BambuStudio: each slot's filament runs in its colour straight down to the rack hotend it feeds
+// (slot i -> hotend i); top-row lines pass between the bottom-row slots.
+void AmsItem::RenderHotends(wxDC &dc)
+{
+    int bottom = 0;
+    std::map<std::string, wxRect> slots;
+    for (const auto &it : m_can_lib_list) {
+        if (!it.second || !it.second->GetParent()) continue;
+        wxRect r        = it.second->GetParent()->GetRect();
+        slots[it.first] = r;
+        bottom          = std::max(bottom, r.GetBottom());
+    }
+    if (slots.empty()) return;
+
+    const int hot_top = bottom + FromDIP(14);
+    const int img_h   = m_hotend_img.GetBmpHeight();
+    const int img_w   = m_hotend_img.GetBmpWidth();
+    dc.SetFont(Label::Body_10);
+    dc.SetTextForeground(StateColor::darkModeColorFor(wxColour("#6B6B6B")));
+
+    for (const auto &can : m_info.cans) {
+        auto s = slots.find(can.can_id);
+        if (s == slots.end()) continue;
+        const wxRect &r  = s->second;
+        const int     cx = r.x + r.width / 2;
+
+        // The filament line, dotted grey when the slot is empty.
+        const bool empty = can.material_state == AMSCanType::AMS_CAN_TYPE_EMPTY || !can.material_colour.IsOk();
+        if (empty)
+            dc.SetPen(wxPen(StateColor::darkModeColorFor(AMS_CONTROL_GRAY500), FromDIP(2), wxPENSTYLE_SHORT_DASH));
+        else {
+            wxColour c = can.material_colour;
+            if (c.Alpha() == 0 || (c.Red() > 235 && c.Green() > 235 && c.Blue() > 235))
+                c = wxColour(200, 200, 200); // keep white/clear filament visible
+            dc.SetPen(wxPen(c, FromDIP(2)));
+        }
+        dc.DrawLine(cx, r.GetBottom() + 1, cx, hot_top);
+
+        // The hotend; the one on the toolhead gets a green frame.
+        const bool has_hotend = !can.hotend_text.empty() && can.hotend_text != "-";
+        const ScalableBitmap &img = has_hotend ? m_hotend_img : m_hotend_empty_img;
+        dc.DrawBitmap(img.bmp(), cx - img_w / 2, hot_top);
+        if (can.hotend_on_toolhead) {
+            dc.SetPen(wxPen(AMS_CONTROL_BRAND_COLOUR, FromDIP(2)));
+            dc.SetBrush(*wxTRANSPARENT_BRUSH);
+            dc.DrawRoundedRectangle(cx - img_w / 2 - FromDIP(4), hot_top - FromDIP(3), img_w + FromDIP(8), img_h + FromDIP(6), FromDIP(3));
+        }
+
+        // "0.4" over "HF".
+        int y = hot_top + img_h + FromDIP(3);
+        for (const auto &line : wxSplit(has_hotend ? can.hotend_text : wxString("-"), '\n')) {
+            const wxSize ts = dc.GetTextExtent(line);
+            dc.DrawText(line, cx - ts.x / 2, y);
+            y += ts.y;
+        }
+    }
+}
+
 void AmsItem::paintEvent(wxPaintEvent& evt)
 {
     wxPaintDC dc(this);
@@ -3603,6 +3932,28 @@ void AmsItem::render(wxDC& dc)
 void AmsItem::doRender(wxDC& dc)
 {
     wxSize     size = GetSize();
+
+    // Heated zone: one tinted block per row behind its slot columns (fills the gaps between them).
+    if (m_multi_row && !m_info.heated_slots.empty()) {
+        std::map<int, wxRect> rows;
+        for (const auto &it : m_can_lib_list) {
+            if (!m_info.is_heated_slot(it.first) || !it.second || !it.second->GetParent()) continue;
+            wxRect r = it.second->GetParent()->GetRect();
+            auto   lbl = m_hotend_labels.find(it.first);
+            if (lbl != m_hotend_labels.end()) r.Union(lbl->second->GetRect());
+            auto row = rows.find(r.y);
+            if (row == rows.end()) rows[r.y] = r;
+            else row->second.Union(r);
+        }
+        dc.SetPen(*wxTRANSPARENT_PEN);
+        dc.SetBrush(wxBrush(heated_tint()));
+        for (auto &row : rows) {
+            wxRect r = row.second;
+            r.Inflate(0, FromDIP(4));
+            dc.DrawRoundedRectangle(r, FromDIP(6));
+        }
+    }
+    if (m_multi_row) RenderHotends(dc);
 
     //road for extra
     if (m_ams_model == AMSModel::AMS_LITE) {

@@ -22,7 +22,8 @@ int DevFilaSystem::CtrlAmsStartDryingHour(int ams_id,
                                           int tag_duration_hour,
                                           bool rotate_tray,
                                           int cooling_temp,
-                                          bool close_power_conflict) const
+                                          bool close_power_conflict,
+                                          std::optional<int> zone_id) const
 {
     json jj_command;
     jj_command["print"]["command"] = "ams_filament_drying";
@@ -36,10 +37,11 @@ int DevFilaSystem::CtrlAmsStartDryingHour(int ams_id,
     jj_command["print"]["rotate_tray"] = rotate_tray;
     jj_command["print"]["cooling_temp"] = cooling_temp;
     jj_command["print"]["close_power_conflict"] = close_power_conflict;
+    if (zone_id) jj_command["print"]["zone_id"] = *zone_id;
     return m_owner->publish_json(jj_command);
 }
 
-int DevFilaSystem::CtrlAmsStopDrying(int ams_id) const
+int DevFilaSystem::CtrlAmsStopDrying(int ams_id, std::optional<int> zone_id) const
 {
     json jj_command;
     jj_command["print"]["command"] = "ams_filament_drying";
@@ -53,6 +55,7 @@ int DevFilaSystem::CtrlAmsStopDrying(int ams_id) const
     jj_command["print"]["rotate_tray"] = false;
     jj_command["print"]["cooling_temp"] = 0;
     jj_command["print"]["close_power_conflict"] = false;
+    if (zone_id) jj_command["print"]["zone_id"] = *zone_id;
     return m_owner->publish_json(jj_command);
 }
 

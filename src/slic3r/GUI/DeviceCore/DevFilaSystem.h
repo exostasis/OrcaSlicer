@@ -253,7 +253,7 @@ public:
     int   GetHumidityLevel() const { return m_humidity_level; }
     int   GetHumidityPercent() const { return m_humidity_percent; }
 
-    bool  SupportDrying() const { return m_ams_type == DevAmsType::N3F || m_ams_type == DevAmsType::N3S; }
+    bool  SupportDrying() const { return m_ams_type == DevAmsType::N3F || m_ams_type == DevAmsType::N3S || m_ams_type == DevAmsType::ZMULTI_A; }
     int   GetLeftDryTime() const { return m_left_dry_time; }
 
     // remote drying control
@@ -267,7 +267,33 @@ public:
 
     bool AmsIsDrying();
 
+    // H3C AMS 3H: humidity, temperature and drying are reported per zone ("zone_info"); one zone has
+    // the heater (zone_dry_info "1"). The AMS-level values above come from these: humidity and
+    // temperature from the unheated zone, drying state and settings from the heated one.
+    struct DryZone
+    {
+        int                         zone_id = -1;
+        std::vector<int>            slots; // 0-based slot ids
+        bool                        can_dry = false;
+        int                         humidity_level = -1;
+        int                         humidity_percent = -1;
+        float                       temperature = INVALID_AMS_TEMPERATURE;
+        int                         left_dry_time = 0;
+        std::optional<DryStatus>    dry_status;
+        std::optional<DrySubStatus> dry_sub_status;
+        std::optional<DrySettings>  dry_settings;
+    };
+    const std::vector<DryZone>& GetZones() const { return m_zones; }
+    // The heated zone's id, sent with drying commands; none for units without zones.
+    std::optional<int> GetDryZoneId() const
+    {
+        for (const auto &z : m_zones)
+            if (z.can_dry) return z.zone_id;
+        return std::nullopt;
+    }
+
 private:
+    std::vector<DryZone> m_zones;
     AmsType       m_ams_type = AmsType::AMS;
     std::string   m_ams_id;
     std::string   m_display_name; // Orca: set by printer agents for their own units, replaces the type-based name
@@ -379,8 +405,9 @@ public:
     int  CtrlAmsReset() const;
 
     // crtl
-    int  CtrlAmsStartDryingHour(int ams_id, std::string filament_type, int tag_temp, int tag_duration_hour, bool rotate_tray, int cooling_temp, bool close_power_conflict = false) const;
-    int  CtrlAmsStopDrying(int ams_id) const;
+    // zone_id: the AMS 3H's heated zone (DevAms::GetDryZoneId); omitted for single-zone units.
+    int  CtrlAmsStartDryingHour(int ams_id, std::string filament_type, int tag_temp, int tag_duration_hour, bool rotate_tray, int cooling_temp, bool close_power_conflict = false, std::optional<int> zone_id = std::nullopt) const;
+    int  CtrlAmsStopDrying(int ams_id, std::optional<int> zone_id = std::nullopt) const;
 
 public:
     static bool IsBBL_Filament(std::string tag_uid);
